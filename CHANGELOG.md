@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-08
+## [0.2.0] - 2026-12-09
 
 ### Added
 
