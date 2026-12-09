@@ -30,7 +30,8 @@ import { useSteadyText } from '../hooks/useSteadyText'
 import { color, radius, type } from '../theme'
 import { relTime } from '../time'
 import { Composer, type ComposerHandle } from './Composer'
-import { MermaidView } from './DiagramTab'
+import { DiagramThumb } from './diagram/BoardDiagram'
+import type { BoardGraph } from '../types/boardGraph'
 import { FootprintCard } from './FootprintCard'
 import { EffortPicker } from './EffortPicker'
 import { CopyButton, Markdown } from './Markdown'
@@ -53,7 +54,7 @@ interface Turn {
   error?: string | null
   errorInfo?: ChatErrorInfo // e.g. a subscription's usage limit, with when it resets
   review?: FindingCounts | 'ran' // live counts, or 'ran' when reloaded from history
-  diagram?: { note: string; mermaid?: string } // mermaid only live; history keeps the note
+  diagram?: { note: string; graph?: BoardGraph | null } // graph only live; history keeps the note
   footprints?: string[] // generated footprint proposals awaiting (or past) the engineer's call
   visuals?: ChatVisual[] // live pages the agent showed (show_visual)
   notices?: string[] // e.g. "continuing on your API key"
@@ -732,8 +733,8 @@ export function ChatPane({
         patchLast((t) => ({ ...t, review: counts }))
         onReviewRan()
       },
-      onDiagram: (mermaid, note) => {
-        patchLast((t) => ({ ...t, diagram: { mermaid, note } }))
+      onDiagram: (graph, note) => {
+        patchLast((t) => ({ ...t, diagram: { graph, note } }))
         onDiagramChanged()
       },
       onFootprint: (id) => patchLast((t) => ({ ...t, footprints: [...(t.footprints ?? []), id] })),
@@ -991,7 +992,7 @@ export function ChatPane({
                       textAlign: 'left',
                     }}
                   >
-                    {t.diagram.mermaid && (
+                    {t.diagram.graph && (
                       <div
                         style={{
                           background: color.benchBase,
@@ -1001,7 +1002,7 @@ export function ChatPane({
                           marginBottom: 8,
                         }}
                       >
-                        <MermaidView code={t.diagram.mermaid} compact />
+                        <DiagramThumb graph={t.diagram.graph} />
                       </div>
                     )}
                     <div style={{ fontFamily: type.mono, fontSize: type.size.sm, color: color.inkPrimary }}>

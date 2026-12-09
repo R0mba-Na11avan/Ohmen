@@ -18,6 +18,7 @@ const targets = [
   { fn: 'parts_report_schema', root: 'PartsReport', file: 'parts.ts' },
   { fn: 'bom_row_schema', root: 'BomRow', file: 'bom.ts' },
   { fn: 'bom_proposal_schema', root: 'BomProposal', file: 'bomProposal.ts' },
+  { fn: 'board_graph_schema', root: 'BoardGraph', file: 'boardGraph.ts' },
 ]
 
 mkdirSync(OUT, { recursive: true })

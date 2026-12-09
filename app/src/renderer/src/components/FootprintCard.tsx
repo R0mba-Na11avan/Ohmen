@@ -12,7 +12,7 @@ import {
   type FootprintProposal,
 } from '../api'
 import { color, radius, type } from '../theme'
-import { IconButton } from './DiagramTab'
+import { IconButton } from './IconButton'
 
 const fmt = (v: number | null) => (v == null ? '—' : String(v))
 

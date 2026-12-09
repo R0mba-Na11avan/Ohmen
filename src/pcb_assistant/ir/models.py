@@ -26,6 +26,11 @@ class Node(BaseModel):
         description="Electrical type from the symbol: input, output, bidirectional, "
         "power_in, power_out, passive, no_connect, ...",
     )
+    unit: str | None = Field(
+        default=None,
+        description="Symbol unit this pin belongs to ('A', 'B', ...) when the part is "
+        "drawn as several units, e.g. a dual switch; None for single-unit parts.",
+    )
 
 
 class Net(BaseModel):

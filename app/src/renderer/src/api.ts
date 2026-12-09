@@ -4,6 +4,7 @@ import type { Finding } from './types/findings'
 import type { PartsReport } from './types/parts'
 import type { BomRow } from './types/bom'
 import type { BomProposal, Offer } from './types/bomProposal'
+import type { BoardGraph } from './types/boardGraph'
 import { getEffort } from './effort'
 import { getCondense, getCondenseAt } from './condense'
 import { getReviewDepth } from './reviewDepth'
@@ -195,15 +196,21 @@ export const parts = (requirements: string, model: string, n = 5) =>
 export const chat = (message: string, model: string) =>
   postJson<{ answer: string }>('/chat', { message, model })
 
+// As wired (a netlist is in): the graph follows the netlist live and free;
+// `needs_blocks` means no block understanding yet (one LLM pass makes it).
+// Proposed (no netlist): the LLM's sketch from the BOM, with one-step undo.
 export interface DiagramResponse {
+  graph: BoardGraph | null
   purpose: string
-  mermaid: string
   note?: string
+  mode: 'as_wired' | 'proposed' | ''
+  needs_blocks?: boolean
   has_previous?: boolean
 }
 
-export const diagram = (model: string) => postJson<DiagramResponse>('/diagram', { model })
-export const getLastDiagram = () => get<DiagramResponse>('/diagram/last')
+export const getDiagram = () => get<DiagramResponse>('/diagram')
+// `force` regroups blocks even when the netlist hasn't changed.
+export const diagram = (model: string, force = false) => postJson<DiagramResponse>('/diagram', { model, force })
 export const revertDiagram = () => postJson<DiagramResponse>('/diagram/revert', {})
 
 // --- BOM artifact ---
@@ -507,7 +514,7 @@ export interface ChatHandlers {
   onReviewProgress?(event: ReviewProgress): void
   onBom?(rows: BomRow[]): void
   onFindings?(counts: FindingCounts): void
-  onDiagram?(mermaid: string, note: string): void
+  onDiagram?(graph: BoardGraph | null, note: string): void
   onFootprint?(id: string): void
   onVisual?(visual: ChatVisual): void
   onNotice?(text: string): void
@@ -622,7 +629,7 @@ export async function streamChat(
         h.onFindings?.(f.counts)
         break
       case 'diagram':
-        h.onDiagram?.(f.mermaid, f.note)
+        h.onDiagram?.(f.graph ?? null, f.note ?? '')
         break
       case 'footprint':
         h.onFootprint?.(f.id)

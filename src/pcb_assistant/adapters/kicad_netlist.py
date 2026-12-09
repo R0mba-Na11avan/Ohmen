@@ -218,11 +218,22 @@ def design_from_xml(xml_path: str | Path) -> Design:
             )
         )
 
+    # Which symbol unit each pin of a multi-unit part belongs to (a dual switch's
+    # A and B halves can sit in different functional blocks).
+    unit_of: dict[tuple[str, str], str] = {}
+    for comp in root.findall("./components/comp"):
+        units = comp.findall("./units/unit")
+        if len(units) > 1:
+            for u in units:
+                for pin in u.findall("./pins/pin"):
+                    unit_of[(comp.get("ref") or "", pin.get("num") or "")] = u.get("name") or ""
+
     nets: list[Net] = []
     for net in root.findall("./nets/net"):
         nodes = [
             Node(ref=n.get("ref") or "", pin=n.get("pin") or "",
-                 pinfunction=n.get("pinfunction"), pintype=n.get("pintype"))
+                 pinfunction=n.get("pinfunction"), pintype=n.get("pintype"),
+                 unit=unit_of.get((n.get("ref") or "", n.get("pin") or "")) or None)
             for n in net.findall("node")
         ]
         nets.append(Net(name=net.get("name") or "", nodes=nodes))

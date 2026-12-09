@@ -1,187 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import mermaid from 'mermaid'
 import ReactMarkdown from 'react-markdown'
 import { Maximize, Minus, PanelRightClose, PanelRightOpen, Plus, Zap } from 'lucide-react'
-import { diagram, getLastDiagram, revertDiagram, type DiagramResponse } from '../api'
+import { diagram, getDiagram, revertDiagram, type DiagramResponse } from '../api'
+import type { BoardGraph, GraphBlock } from '../types/boardGraph'
 import { color, radius, type } from '../theme'
-
-// Traces on the bench: dark surface, copper edges, mono labels.
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'base',
-  themeVariables: {
-    darkMode: true,
-    background: color.benchBase,
-    primaryColor: color.benchRaised,
-    primaryBorderColor: color.benchLineStrong,
-    primaryTextColor: color.inkPrimary,
-    secondaryColor: color.benchRaised,
-    tertiaryColor: color.benchBase,
-    lineColor: color.copper,
-    textColor: color.inkPrimary,
-    fontFamily: type.mono,
-    fontSize: '13px',
-  },
-})
-
-// Unique per render: the chat card and the tab can render in the same tick.
-let renderSeq = 0
-export const renderSvg = (code: string) => mermaid.render(`pcb-diagram-${++renderSeq}`, code).then((r) => r.svg)
-
-// Fixed-height thumbnail for the chat preview card — scaled to fit, no chrome.
-export function MermaidView({ code }: { code: string; compact?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [err, setErr] = useState(false)
-
-  useEffect(() => {
-    if (!code) return
-    let alive = true
-    setErr(false)
-    renderSvg(code)
-      .then((svg) => {
-        if (!alive || !ref.current) return
-        ref.current.innerHTML = svg
-        const el = ref.current.querySelector('svg')
-        if (el) {
-          el.style.maxWidth = '100%'
-          el.style.width = '100%'
-          el.style.height = '100%'
-        }
-      })
-      .catch(() => alive && setErr(true))
-    return () => {
-      alive = false
-    }
-  }, [code])
-
-  return err ? (
-    <div style={{ color: color.inkMuted, fontSize: type.size.xs }}>preview unavailable</div>
-  ) : (
-    <div ref={ref} style={{ height: 140, overflow: 'hidden', pointerEvents: 'none' }} />
-  )
-}
-
-// ---------- power-flow marking ----------
-
-// A rail or supply name: +24V, 5V, 3.3V, 3V3, VIN, VBUS, VCC, VDD, VOUT, VSYS…
-// Ground is not power flow.
-const POWER = /(^|[^a-z0-9])(\+?\d+(\.\d+)?\s?v(\d+)?|v(in|bus|cc|dd|io|out|sys|bat|\+)|pwr|power)(?![a-z])/i
-const GROUND = /\b(gnd|ground|vss|0v)\b/i
-const isPower = (text: string) => POWER.test(text) && !GROUND.test(text)
-// A rail NODE ("+5V Rail", "3V3"): says "rail", or is nothing but a rail name.
-// Not any node that mentions a voltage — "U1 buck 24V to 5V" would drag its FB/SW
-// edges in.
-const RAIL_ONLY = /^\s*(\+?\d+(\.\d+)?\s?v(\d+)?|v(in|bus|cc|dd|io|out|sys|bat))\s*$/i
-const isRailNode = (text: string) => isPower(text) && (/\brail\b/i.test(text) || RAIL_ONLY.test(text))
-
-// Mermaid gives an edge's <path> and its label the same data-id (the edge id,
-// "L_<from>_<to>_<n>"). An edge is power if its label names a rail, or if it
-// runs into/out of a rail node. Paths are drawn
-// source -> target, so a dash marching along the path shows the flow direction.
-function markPowerEdges(svg: SVGSVGElement) {
-  const railNodes = new Set<string>()
-  svg.querySelectorAll<SVGGElement>('g.node[data-id]').forEach((n) => {
-    // RAIL_<name> is the generation convention (exact); the text test covers
-    // diagrams drawn before it.
-    const id = n.getAttribute('data-id')!
-    if (id.startsWith('RAIL_') || isRailNode(n.textContent ?? '')) railNodes.add(id)
-  })
-  const powerEdges = new Set<string>()
-  svg.querySelectorAll<SVGGElement>('g.edgeLabel .label[data-id]').forEach((l) => {
-    if (isPower(l.textContent ?? '')) powerEdges.add(l.getAttribute('data-id')!)
-  })
-  svg.querySelectorAll<SVGPathElement>('path[data-id]').forEach((p) => {
-    const id = p.getAttribute('data-id')!
-    const touchesRail = [...railNodes].some((r) => id.startsWith(`L_${r}_`) || id.includes(`_${r}_`))
-    if (powerEdges.has(id) || touchesRail) {
-      p.classList.add('power-flow')
-      recolorMarkers(svg, p)
-    }
-  })
-}
-
-// Mermaid points every edge at one shared arrowhead <marker>, so a red power line
-// would still end in a copper head. Give power edges a red copy of each marker.
-function recolorMarkers(svg: SVGSVGElement, path: SVGPathElement) {
-  for (const attr of ['marker-end', 'marker-start']) {
-    const ref = /url\(#(.+)\)/.exec(path.getAttribute(attr) ?? '')?.[1]
-    if (!ref) continue
-    const powerId = `${ref}-power`
-    if (!svg.getElementById(powerId)) {
-      const src = svg.getElementById(ref)
-      if (!src) continue
-      const copy = src.cloneNode(true) as SVGMarkerElement
-      copy.id = powerId
-      copy.querySelectorAll<SVGElement>('*').forEach((el) => {
-        el.style.fill = 'var(--power-rail)'
-        el.style.stroke = 'var(--power-rail)'
-      })
-      src.parentNode?.insertBefore(copy, src.nextSibling)
-    }
-    path.setAttribute(attr, `url(#${powerId})`)
-  }
-}
-
-// ---------- block tints ----------
-
-// Each subgraph gets a faint tint by what the block does, so blocks separate
-// from the canvas and like functions read alike. Keyword match on the title;
-// first match wins (so "USB-C input" is power, "CAN interface" is comms).
-// The labels are what the side panel's legend shows for each tint.
-const NEUTRAL_TINT = '159, 176, 168'
-const BLOCK_TINTS: [RegExp, string, string][] = [
-  [/power|buck|boost|ldo|regulat|supply|input|rail|batter|protect|charg/i, '242, 96, 76', 'Power'], // red
-  [/mcu|esp|micro|processor|controller|logic|fpga|cpu/i, '98, 142, 230', 'Compute'], // blue
-  [/can\b|usb|uart|i2c|spi|ethernet|rs-?485|transceiver|comm|interface|bus|radio|wireless/i, '56, 178, 172', 'Comms'], // teal
-  [/led|button|switch|user|control|indicator|display|buzzer/i, '224, 145, 47', 'User interface'], // amber
-  [/header|connector|gpio|debug|program|boot|mechanical|mount/i, NEUTRAL_TINT, 'I/O & other'], // neutral, also the fallback
-]
-const tintFill = (rgb: string) => `rgba(${rgb}, 0.07)`
-const tintStroke = (rgb: string) => `rgba(${rgb}, 0.45)`
-
-function tintBlocks(svg: SVGSVGElement) {
-  svg.querySelectorAll<SVGGElement>('g.cluster').forEach((g) => {
-    const title = g.querySelector('.cluster-label')?.textContent ?? g.getAttribute('data-id') ?? ''
-    const rgb = BLOCK_TINTS.find(([re]) => re.test(title))?.[1] ?? NEUTRAL_TINT
-    const rect = g.querySelector<SVGRectElement>(':scope > rect')
-    if (!rect) return
-    rect.style.fill = tintFill(rgb)
-    rect.style.stroke = tintStroke(rgb)
-  })
-}
-
-// Key to the block tints: each swatch is drawn the way a block is on the canvas.
-function TintLegend() {
-  return (
-    <div
-      style={{
-        marginTop: 'auto',
-        paddingTop: 14,
-        borderTop: `1px solid ${color.benchLine}`,
-        display: 'grid',
-        gridTemplateColumns: '1fr 1fr',
-        gap: '8px 12px',
-      }}
-    >
-      {BLOCK_TINTS.map(([, rgb, label]) => (
-        <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <span
-            style={{
-              flexShrink: 0,
-              width: 18,
-              height: 12,
-              borderRadius: 3,
-              border: `1px solid ${tintStroke(rgb)}`,
-              // the tint over the canvas colour, as it appears in the diagram
-              background: `linear-gradient(${tintFill(rgb)}, ${tintFill(rgb)}), ${color.benchBase}`,
-            }}
-          />
-          <span style={{ fontFamily: type.mono, fontSize: type.size.xs, color: color.inkSecondary }}>{label}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
+import { IconButton } from './IconButton'
+import { BoardDiagram, KINDS, kindLabel, kindOf, railColor, tintOf, useBoardLayout } from './diagram/BoardDiagram'
+import { railLabel } from './diagram/layout'
 
 // ---------- pan / zoom canvas ----------
 
@@ -214,50 +39,47 @@ function gridStyle(v: View): React.CSSProperties {
   }
 }
 
-// The diagram at its natural size inside a transformed layer. Wheel zooms about
-// the cursor, drag pans, double-click fits. Until the user moves it, the view
-// refits whenever the pane resizes (tab shown, side panel toggled, window).
-// A moved view is remembered per diagram (keyed by its source) while the app runs,
-// so it comes back after switching tabs; a fresh launch opens fitted. A
-// regenerated diagram is new source and fits fresh.
 const FLOW_KEY = 'pcb.diagram.flow'
 const readFlow = () => {
   try {
-    return localStorage.getItem(FLOW_KEY) !== 'off'
+    return localStorage.getItem(FLOW_KEY) === 'on'
   } catch {
-    return true
+    return false
   }
 }
 
-const VIEW_PREFIX = 'pcb.diagram.view:'
-const viewKey = (code: string) => {
-  let h = 0x811c9dc5 // FNV-1a
-  for (let i = 0; i < code.length; i++) h = Math.imul(h ^ code.charCodeAt(i), 0x01000193)
-  return `${VIEW_PREFIX}${(h >>> 0).toString(36)}`
-}
-// In memory only: gone when the app closes.
+// A moved view is remembered per drawing (keyed by its blocks) while the app
+// runs, so it comes back after switching tabs; a fresh launch opens fitted.
 const savedViews = new Map<string, View>()
+const viewKeyOf = (g: BoardGraph) =>
+  `${g.mode}:${(g.blocks ?? []).map((b) => `${b.id}(${(b.parts ?? []).length})`).join(',')}`
 
-// Views used to persist across launches; drop any left over from that.
-try {
-  Object.keys(localStorage)
-    .filter((k) => k.startsWith(VIEW_PREFIX))
-    .forEach((k) => localStorage.removeItem(k))
-} catch {
-  /* nothing to clean */
-}
-
-function PanZoom({ code, onError }: { code: string; onError: (e: string) => void }) {
+// The drawing at its natural size inside a transformed layer. Wheel zooms about
+// the cursor, drag pans, double-click fits. Until the user moves it, the view
+// refits whenever the pane resizes (tab shown, side panel toggled, window).
+function PanZoom({
+  viewId,
+  w,
+  h,
+  onBackground,
+  children,
+}: {
+  viewId: string
+  w: number
+  h: number
+  onBackground: () => void
+  children: React.ReactNode
+}) {
   const frame = useRef<HTMLDivElement>(null)
-  const layer = useRef<HTMLDivElement>(null)
-  const size = useRef({ w: 0, h: 0 })
+  const size = useRef({ w, h })
+  size.current = { w, h }
   const touched = useRef(false)
-  const drag = useRef<{ px: number; py: number; x: number; y: number } | null>(null)
+  const drag = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null)
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 })
   const [panning, setPanning] = useState(false)
   const [flow, setFlow] = useState(readFlow)
-  const codeRef = useRef(code)
-  codeRef.current = code
+  const idRef = useRef(viewId)
+  idRef.current = viewId
 
   const anim = useRef<number | null>(null)
   const viewRef = useRef(view)
@@ -269,83 +91,60 @@ function PanZoom({ code, onError }: { code: string; onError: (e: string) => void
 
   // `animate` (double-click / fit button): glide there; any user input cancels it.
   // Interpolate what's under the pane centre (in diagram coordinates) and the zoom
-  // (in log space), then derive the offset. Lerping the screen offset directly
-  // swings wildly when zoomed in — a pixel there spans a sliver of diagram.
-  // Automatic refits (first render, resize) snap.
-  const fit = useCallback((animate = false) => {
-    const f = frame.current
-    const { w, h } = size.current
-    if (!f || !w || !h || !f.clientWidth || !f.clientHeight) return
-    const pad = 32
-    const k = clampK(Math.min((f.clientWidth - pad * 2) / w, (f.clientHeight - pad * 2) / h))
-    const to = { k, x: (f.clientWidth - w * k) / 2, y: (f.clientHeight - h * k) / 2 }
-    stopAnim()
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (!animate || reduced) {
-      setView(to)
-    } else {
-      const from = viewRef.current
-      const cx = f.clientWidth / 2
-      const cy = f.clientHeight / 2
-      // diagram point at the pane centre, before and after
-      const a = { x: (cx - from.x) / from.k, y: (cy - from.y) / from.k }
-      const b = { x: (cx - to.x) / to.k, y: (cy - to.y) / to.k }
-      const start = performance.now()
-      const DUR = 320
-      const step = (now: number) => {
-        const p = Math.min(1, (now - start) / DUR)
-        const e = 1 - Math.pow(1 - p, 3) // ease-out cubic
-        const k = Math.exp(Math.log(from.k) + (Math.log(to.k) - Math.log(from.k)) * e)
-        const px = a.x + (b.x - a.x) * e
-        const py = a.y + (b.y - a.y) * e
-        setView({ k, x: cx - px * k, y: cy - py * k })
-        anim.current = p < 1 ? requestAnimationFrame(step) : null
+  // (in log space), then derive the offset. Automatic refits snap.
+  const fit = useCallback(
+    (animate = false) => {
+      const f = frame.current
+      const { w, h } = size.current
+      if (!f || !w || !h || !f.clientWidth || !f.clientHeight) return
+      const pad = 40
+      const k = clampK(Math.min((f.clientWidth - pad * 2) / w, (f.clientHeight - pad * 2) / h, 1.4))
+      const to = { k, x: (f.clientWidth - w * k) / 2, y: (f.clientHeight - h * k) / 2 }
+      stopAnim()
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (!animate || reduced) {
+        setView(to)
+      } else {
+        const from = viewRef.current
+        const cx = f.clientWidth / 2
+        const cy = f.clientHeight / 2
+        const a = { x: (cx - from.x) / from.k, y: (cy - from.y) / from.k }
+        const b = { x: (cx - to.x) / to.k, y: (cy - to.y) / to.k }
+        const start = performance.now()
+        const DUR = 320
+        const step = (now: number) => {
+          const p = Math.min(1, (now - start) / DUR)
+          const e = 1 - Math.pow(1 - p, 3) // ease-out cubic
+          const k = Math.exp(Math.log(from.k) + (Math.log(to.k) - Math.log(from.k)) * e)
+          const px = a.x + (b.x - a.x) * e
+          const py = a.y + (b.y - a.y) * e
+          setView({ k, x: cx - px * k, y: cy - py * k })
+          anim.current = p < 1 ? requestAnimationFrame(step) : null
+        }
+        anim.current = requestAnimationFrame(step)
       }
-      anim.current = requestAnimationFrame(step)
-    }
-    touched.current = false
-    savedViews.delete(viewKey(codeRef.current)) // fitted = nothing to restore
-  }, [stopAnim])
+      touched.current = false
+      savedViews.delete(idRef.current) // fitted = nothing to restore
+    },
+    [stopAnim],
+  )
   useEffect(() => stopAnim, [stopAnim])
 
   // Remember a moved view (debounced; the wheel fires fast).
   useEffect(() => {
     if (!touched.current) return
-    const t = setTimeout(() => savedViews.set(viewKey(codeRef.current), view), 250)
+    const t = setTimeout(() => savedViews.set(idRef.current, view), 250)
     return () => clearTimeout(t)
   }, [view])
 
-  // render → natural size → fit
+  // A new drawing: restore its saved view, or fit.
   useEffect(() => {
-    let alive = true
-    renderSvg(code)
-      .then((svg) => {
-        if (!alive || !layer.current) return
-        layer.current.innerHTML = svg
-        const el = layer.current.querySelector('svg')
-        if (!el) return
-        const vb = el.viewBox.baseVal
-        const w = vb?.width || el.getBoundingClientRect().width
-        const h = vb?.height || el.getBoundingClientRect().height
-        // Mermaid sizes the svg to its container; pin it to its own geometry.
-        el.removeAttribute('style')
-        el.setAttribute('width', String(w))
-        el.setAttribute('height', String(h))
-        el.style.display = 'block'
-        markPowerEdges(el)
-        tintBlocks(el)
-        size.current = { w, h }
-        const saved = savedViews.get(viewKey(code))
-        if (saved) {
-          touched.current = true
-          setView(saved)
-        } else fit()
-      })
-      .catch((e) => alive && onError(String(e)))
-    return () => {
-      alive = false
-    }
-  }, [code, fit, onError])
+    const saved = savedViews.get(viewId)
+    if (saved) {
+      touched.current = true
+      setView(saved)
+    } else fit()
+  }, [viewId, w, h, fit])
 
   useEffect(() => {
     const f = frame.current
@@ -375,7 +174,6 @@ function PanZoom({ code, onError }: { code: string; onError: (e: string) => void
     return () => f.removeEventListener('wheel', onWheel)
   }, [stopAnim])
 
-  // Button zoom steps about the pane centre.
   const zoomBy = (factor: number) => {
     const f = frame.current
     if (!f) return
@@ -395,21 +193,32 @@ function PanZoom({ code, onError }: { code: string; onError: (e: string) => void
       className={flow ? 'flow-on' : undefined}
       onPointerDown={(e) => {
         if (e.button !== 0) return
-        ;(e.target as Element).setPointerCapture?.(e.pointerId)
         stopAnim()
-        drag.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y }
-        setPanning(true)
+        drag.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, moved: false }
       }}
       onPointerMove={(e) => {
         const d = drag.current
         if (!d) return
+        if (!d.moved && Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) return
+        if (!d.moved) {
+          d.moved = true
+          frame.current?.setPointerCapture(e.pointerId)
+          setPanning(true)
+        }
         touched.current = true
         setView((v) => ({ ...v, x: d.x + e.clientX - d.px, y: d.y + e.clientY - d.py }))
       }}
       onPointerUp={() => {
+        // a drag is a pan, not a click on what's under the pointer
+        if (drag.current?.moved) {
+          const swallow = (ev: Event) => ev.stopPropagation()
+          window.addEventListener('click', swallow, { capture: true, once: true })
+          setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
+        }
         drag.current = null
         setPanning(false)
       }}
+      onClick={onBackground}
       onDoubleClick={() => fit(true)}
       style={{
         ...gridStyle(view),
@@ -422,7 +231,6 @@ function PanZoom({ code, onError }: { code: string; onError: (e: string) => void
       }}
     >
       <div
-        ref={layer}
         style={{
           position: 'absolute',
           left: 0,
@@ -430,10 +238,13 @@ function PanZoom({ code, onError }: { code: string; onError: (e: string) => void
           transformOrigin: '0 0',
           transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`,
         }}
-      />
+      >
+        {children}
+      </div>
       {/* zoom controls — bottom right, over the canvas */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
         style={{
           position: 'absolute',
@@ -491,38 +302,6 @@ function PanZoom({ code, onError }: { code: string; onError: (e: string) => void
   )
 }
 
-export function IconButton({
-  label,
-  onClick,
-  active,
-  children,
-}: {
-  label: string
-  onClick: () => void
-  active?: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <button
-      aria-label={label}
-      aria-pressed={active}
-      title={label}
-      onClick={onClick}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 5,
-        border: 0,
-        background: 'transparent',
-        color: active ? color.copperBright : color.inkSecondary,
-      }}
-    >
-      {children}
-    </button>
-  )
-}
-
 // ---------- side panel ----------
 
 function PanelSection({ label, tone, children }: { label: string; tone?: string; children: React.ReactNode }) {
@@ -546,6 +325,135 @@ function PanelSection({ label, tone, children }: { label: string; tone?: string;
   )
 }
 
+// Key to the block kinds: each swatch is drawn the way a card's header is.
+function KindLegend() {
+  return (
+    <div
+      style={{
+        marginTop: 'auto',
+        paddingTop: 14,
+        borderTop: `1px solid ${color.benchLine}`,
+        display: 'grid',
+        gridTemplateColumns: '1fr 1fr',
+        gap: '8px 12px',
+      }}
+    >
+      {KINDS.map(([kind, rgb, label]) => (
+        <div key={kind} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span
+            style={{
+              flexShrink: 0,
+              width: 18,
+              height: 12,
+              borderRadius: 3,
+              border: `1px solid rgba(${rgb}, 0.55)`,
+              background: `linear-gradient(rgba(${rgb}, 0.13), rgba(${rgb}, 0.13)), ${color.benchRaised}`,
+            }}
+          />
+          <span style={{ fontFamily: type.mono, fontSize: type.size.xs, color: color.inkSecondary }}>{label}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const mono = { fontFamily: type.mono, fontSize: type.size.xs } as const
+const shortNet = (n: string) => (n.startsWith('Net-(') ? n : (n.split('/').pop() ?? n))
+
+// The focused block, in words: what it does, its parts, power in and out, and
+// what it talks to.
+function BlockDetails({ block, graph }: { block: GraphBlock; graph: BoardGraph }) {
+  const name = (id: string) => (graph.blocks ?? []).find((b) => b.id === id)?.name ?? id
+  const kind = kindOf(block)
+  const rails = graph.rails ?? []
+  const ins = rails.filter((r) => (r.loads ?? []).includes(block.id))
+  const outs = rails.filter((r) => r.source_block === block.id)
+  const links = (graph.links ?? []).filter((l) => l.source === block.id || l.target === block.id)
+  const parts = block.parts ?? []
+  const keyParts = parts.filter((p) => p.key)
+  const passives = parts.length - keyParts.length
+  const Rail = ({ n, v }: { n: string; v?: number | null }) => (
+    <span style={{ ...mono, color: railColor({ voltage: v }), marginRight: 8 }}>{railLabel(n)}</span>
+  )
+  return (
+    <>
+      <PanelSection label={block.name} tone={`rgb(${tintOf(kind)})`}>
+        <div style={{ ...mono, color: color.inkMuted, marginBottom: 6 }}>{kindLabel(kind)}</div>
+        {block.purpose || 'No description yet.'}
+      </PanelSection>
+      <PanelSection label="Parts">
+        {keyParts.map((p) => (
+          <div key={p.id} style={{ marginBottom: 6 }}>
+            <span style={{ ...mono, color: color.inkPrimary }}>{p.id}</span>{' '}
+            <span style={{ ...mono }}>{p.label}</span>
+            {p.purpose && <div style={{ fontSize: type.size.sm }}>{p.purpose}</div>}
+          </div>
+        ))}
+        {passives > 0 && (
+          <div style={{ ...mono, color: color.inkMuted }}>
+            + {passives} passive{passives > 1 ? 's' : ''}
+          </div>
+        )}
+      </PanelSection>
+      {(ins.length > 0 || outs.length > 0) && (
+        <PanelSection label="Power">
+          {outs.length > 0 && (
+            <div>
+              makes{' '}
+              {outs.map((r) => (
+                <Rail key={r.name} n={r.name} v={r.voltage} />
+              ))}
+            </div>
+          )}
+          {ins.length > 0 && (
+            <div>
+              runs on{' '}
+              {ins.map((r) => (
+                <Rail key={r.name} n={r.name} v={r.voltage} />
+              ))}
+            </div>
+          )}
+        </PanelSection>
+      )}
+      {links.length > 0 && (
+        <PanelSection label="Signals">
+          {links.map((l) => {
+            const out = l.source === block.id
+            const arrow = l.both_ways ? '⇄' : out ? '→' : '←'
+            return (
+              <div key={l.id} style={{ marginBottom: 6 }}>
+                {arrow} {name(out ? l.target : l.source)}{' '}
+                <span style={{ ...mono, color: color.inkMuted }}>{l.label}</span>
+                <div style={{ ...mono, color: color.inkMuted }}>{(l.nets ?? []).map(shortNet).join(', ')}</div>
+              </div>
+            )
+          })}
+        </PanelSection>
+      )}
+    </>
+  )
+}
+
+function Banner({ tone, children }: { tone: string; children: React.ReactNode }) {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+        padding: '6px 10px',
+        background: color.benchRaised,
+        border: `1px solid ${tone}`,
+        borderRadius: radius.md,
+        fontSize: type.size.sm,
+        color: color.inkSecondary,
+      }}
+    >
+      {children}
+    </div>
+  )
+}
+
 const PANEL_KEY = 'pcb.diagram.panel'
 const readPanel = () => {
   try {
@@ -555,36 +463,62 @@ const readPanel = () => {
   }
 }
 
-// The Diagram tab: the whole pane is a pan/zoom canvas; purpose + last change
-// live in a collapsible panel on the right.
-export function DiagramTab({
-  model,
-  loaded,
-  refreshKey,
-}: {
-  model: string
-  loaded: boolean
-  refreshKey: number
-}) {
+// The Diagram tab: the whole pane is a pan/zoom canvas; the board's story (or
+// the focused block's) lives in a collapsible panel on the right.
+//
+// As wired, the drawing follows the netlist and costs nothing; only grouping
+// parts into blocks takes an LLM pass, run once on first open and again on
+// "Update blocks". Without a netlist it's a proposed sketch from the BOM.
+export function DiagramTab({ model, loaded, refreshKey }: { model: string; loaded: boolean; refreshKey: number }) {
   const [data, setData] = useState<DiagramResponse | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const [renderErr, setRenderErr] = useState('')
   const [panel, setPanel] = useState(readPanel)
+  const [focused, setFocused] = useState<string | null>(null)
+  const autoRan = useRef(false)
 
-  // Load the last saved diagram so it survives an app restart (no re-spend);
-  // refetched on `refreshKey` so an agent redraw from chat shows up here.
+  const graph = data?.graph ?? null
+  const layout = useBoardLayout(graph)
+
+  const run = useCallback(
+    async (force: boolean) => {
+      setErr('')
+      setBusy(true)
+      try {
+        setData(await diagram(model, force))
+      } catch (e) {
+        setErr(String(e))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [model],
+  )
+
+  // Refetched on `refreshKey` so an agent change from chat (or a new netlist)
+  // shows up here. Free: no LLM call.
   useEffect(() => {
-    if (!loaded) return
-    getLastDiagram()
-      .then((d) => {
-        if (d.mermaid) setData(d)
-      })
-      .catch(() => {})
+    if (!loaded) {
+      setData(null)
+      return
+    }
+    getDiagram()
+      .then(setData)
+      .catch((e) => setErr(String(e)))
   }, [loaded, refreshKey])
 
-  useEffect(() => setRenderErr(''), [data?.mermaid])
-  const onRenderError = useCallback((e: string) => setRenderErr(e), [])
+  // First open of a board with a netlist: group it into blocks once.
+  useEffect(() => {
+    if (data?.needs_blocks && model && !busy && !autoRan.current) {
+      autoRan.current = true
+      void run(false)
+    }
+  }, [data?.needs_blocks, model, busy, run])
+
+  // A focused block that's gone (regrouped) unfocuses.
+  useEffect(() => {
+    if (focused && !(graph?.blocks ?? []).some((b) => b.id === focused)) setFocused(null)
+  }, [graph, focused])
 
   function togglePanel() {
     setPanel((open) => {
@@ -597,27 +531,28 @@ export function DiagramTab({
     })
   }
 
-  async function gen() {
-    setErr('')
-    setBusy(true)
-    try {
-      setData(await diagram(model))
-    } catch (e) {
-      setErr(String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const proposed = data?.mode === 'proposed'
+  const focusedBlock = (graph?.blocks ?? []).find((b) => b.id === focused) ?? null
+  const hasText = !!(data?.purpose || data?.note || focusedBlock)
+  const behind = !!graph && !proposed && (graph.stale || (graph.ungrouped ?? 0) > 0)
+  const noModel = model ? undefined : 'Connect a model first (gear icon, top right)'
 
-  const hasText = !!(data?.purpose || data?.note)
+  let empty = ''
+  if (!loaded) empty = 'Open a project first.'
+  else if (!graph && data?.needs_blocks)
+    empty = busy ? 'Grouping the parts into blocks…' : model ? '' : 'Connect a model to group the parts into blocks.'
+  else if (!graph && data) empty = 'No diagram yet. Sketch one from the BOM, or import a schematic to draw it as wired.'
 
   return (
     <div style={{ display: 'flex', flex: 1, minWidth: 0, height: '100%' }}>
       <div style={{ position: 'relative', flex: 1, minWidth: 0, background: color.benchBase }}>
-        {data?.mermaid && !renderErr && <PanZoom code={data.mermaid} onError={onRenderError} />}
+        {graph && layout && (
+          <PanZoom viewId={viewKeyOf(graph)} w={layout.width} h={layout.height} onBackground={() => setFocused(null)}>
+            <BoardDiagram graph={graph} layout={layout} focused={focused} onFocus={setFocused} />
+          </PanZoom>
+        )}
 
-        {/* empty / error states, centred in the canvas */}
-        {(!data?.mermaid || renderErr) && (
+        {empty && (
           <div
             style={{
               position: 'absolute',
@@ -630,64 +565,81 @@ export function DiagramTab({
               textAlign: 'center',
             }}
           >
-            {renderErr ? (
-              <div style={{ maxWidth: 720, textAlign: 'left' }}>
-                <pre style={{ color: color.statusCritical, whiteSpace: 'pre-wrap' }}>{renderErr}</pre>
-                <pre
-                  style={{
-                    background: color.benchVoid,
-                    border: `1px solid ${color.benchLine}`,
-                    padding: 8,
-                    overflow: 'auto',
-                    maxHeight: 360,
-                    borderRadius: radius.sm,
-                    color: color.inkSecondary,
-                  }}
-                >
-                  {data?.mermaid}
-                </pre>
-              </div>
-            ) : !loaded ? (
-              'Open a project first.'
-            ) : (
-              'No diagram yet — generate one, or ask the copilot once the parts are in.'
-            )}
+            {empty}
           </div>
         )}
 
-        {/* actions — top left, over the canvas */}
-        <div style={{ position: 'absolute', left: 14, top: 14, display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button
-            onClick={gen}
-            disabled={!loaded || busy || !model}
-            title={model ? undefined : 'Connect a model first (gear icon, top right)'}
-            style={{ background: color.benchRaised }}
-          >
-            {busy ? 'Generating…' : data?.mermaid ? 'Regenerate diagram' : 'Generate diagram'}
-            <span style={{ color: color.statusCaution, marginLeft: 6, fontSize: type.size.xs }}>LLM · paid</span>
-          </button>
-          {/* one-step undo: swaps with the diagram the last regenerate replaced (free) */}
-          {data?.has_previous && (
-            <button
-              onClick={() => revertDiagram().then(setData).catch((e) => setErr(String(e)))}
-              disabled={busy}
-              style={{ background: color.benchRaised }}
-              title="swap back to the diagram the last regenerate replaced"
-            >
-              Restore previous
-            </button>
-          )}
+        {/* actions and notices — top left, over the canvas */}
+        <div
+          style={{
+            position: 'absolute',
+            left: 14,
+            top: 14,
+            right: 60,
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 8,
+            alignItems: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          <div style={{ display: 'contents', pointerEvents: 'auto' }}>
+            {loaded && proposed && (
+              <>
+                <Banner tone={color.agentDim}>
+                  <span style={{ ...mono, color: color.agent, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                    Proposed
+                  </span>
+                  {graph ? 'Sketched from the BOM; import a schematic to see it as wired.' : 'Sketch from the BOM'}
+                  <button onClick={() => run(false)} disabled={busy || !model} title={noModel} style={btn}>
+                    {busy ? 'Sketching…' : graph ? 'Regenerate' : 'Generate diagram'}
+                  </button>
+                  {/* one-step undo: swaps with the sketch the last regenerate replaced (free) */}
+                  {data?.has_previous && (
+                    <button
+                      onClick={() => revertDiagram().then(setData).catch((e) => setErr(String(e)))}
+                      disabled={busy}
+                      style={btn}
+                      title="Swap back to the sketch the last regenerate replaced"
+                    >
+                      Restore previous
+                    </button>
+                  )}
+                </Banner>
+              </>
+            )}
+            {behind && (
+              <Banner tone={color.statusCaution}>
+                {graph?.stale
+                  ? 'The schematic changed since the parts were grouped.'
+                  : `${graph?.ungrouped} part${graph?.ungrouped === 1 ? ' is' : 's are'} not in a block yet.`}
+                <button onClick={() => run(true)} disabled={busy || !model} title={noModel} style={btn}>
+                  {busy ? 'Grouping…' : 'Update blocks'}
+                </button>
+              </Banner>
+            )}
+            {!proposed && graph && !behind && busy && <Banner tone={color.benchLineStrong}>Grouping…</Banner>}
+            {!proposed && data?.needs_blocks && !busy && !graph && model && (
+              <Banner tone={color.benchLineStrong}>
+                The parts aren't grouped into blocks yet.
+                <button onClick={() => run(false)} style={btn}>
+                  Group parts
+                </button>
+              </Banner>
+            )}
+          </div>
         </div>
         {err && (
           <pre
             style={{
               position: 'absolute',
               left: 14,
-              top: 54,
+              bottom: 54,
               right: 14,
               margin: 0,
               color: color.statusCritical,
               whiteSpace: 'pre-wrap',
+              pointerEvents: 'none',
             }}
           >
             {err}
@@ -726,23 +678,37 @@ export function DiagramTab({
             background: color.benchRaised,
           }}
         >
-          {data?.purpose && (
-            <PanelSection label="Purpose" tone={color.copper}>
-              {/* Markdown: overview line + numbered power path + bulleted signals */}
-              <div className="md caption">
-                <ReactMarkdown>{data.purpose}</ReactMarkdown>
-              </div>
-            </PanelSection>
+          {focusedBlock && graph ? (
+            <>
+              <button
+                onClick={() => setFocused(null)}
+                style={{ ...btn, alignSelf: 'flex-start', marginBottom: 14, fontSize: type.size.xs }}
+              >
+                ← Whole board
+              </button>
+              <BlockDetails block={focusedBlock} graph={graph} />
+            </>
+          ) : (
+            data?.purpose && (
+              <PanelSection label="Purpose" tone={color.copper}>
+                {/* Markdown: overview line + numbered power path + bulleted signals */}
+                <div className="md caption">
+                  <ReactMarkdown>{data.purpose}</ReactMarkdown>
+                </div>
+              </PanelSection>
+            )
           )}
-          {data?.note && (
+          {data?.note && !focusedBlock && (
             <PanelSection label="Last change" tone={color.agent}>
               {data.note}
             </PanelSection>
           )}
           {/* pinned to the panel's foot; follows the text when that overflows */}
-          <TintLegend />
+          <KindLegend />
         </aside>
       )}
     </div>
   )
 }
+
+const btn: React.CSSProperties = { background: color.benchBase, padding: '3px 10px', fontSize: type.size.sm }

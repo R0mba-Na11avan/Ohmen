@@ -1,7 +1,11 @@
-"""The project's most-recent generated diagram (`.pcb_assistant/diagram.json`).
+"""The project's last drawn diagram (`.pcb_assistant/diagram.json`).
 
-Diagrams cost an LLM call — persist the last one so it survives an app restart
-and doesn't need regenerating to look at.
+A proposed diagram (no schematic yet) costs an LLM call, so it is kept here and
+survives a restart; the replaced one is kept too, for one-step undo. An as-wired
+diagram is derived from the netlist whenever it's looked at; it is saved here only
+as the snapshot the chat card shows after the agent redraws it.
+
+Older files hold Mermaid text instead of a graph; they read as "no diagram".
 """
 from __future__ import annotations
 
@@ -11,8 +15,10 @@ from pathlib import Path
 from pcb_assistant.jsonio import lock_for, read_json, read_text, write_json, write_text
 
 DEFAULT_REL = Path(".pcb_assistant") / "diagram.json"
-# The diagram a regenerate replaced — one-step undo for a bad redraw.
+# The proposed diagram a regenerate replaced: one-step undo for a bad redraw.
 PREVIOUS_REL = Path(".pcb_assistant") / "diagram.prev.json"
+
+_EMPTY = {"purpose": "", "graph": None, "mode": "", "model": "", "note": "", "inputs": "", "ts": 0.0}
 
 
 def _path(project_dir: str | Path) -> Path:
@@ -22,25 +28,28 @@ def _path(project_dir: str | Path) -> Path:
 def save_diagram(
     project_dir: str | Path,
     purpose: str,
-    mermaid: str,
+    graph: dict,
     model: str,
     note: str = "",
     inputs: str = "",
+    mode: str = "proposed",
+    keep_previous: bool = True,
 ) -> None:
     p = _path(project_dir)
     payload = {
-        "purpose": purpose, "mermaid": mermaid, "model": model, "note": note,
+        "purpose": purpose, "graph": graph, "mode": mode, "model": model, "note": note,
         "inputs": inputs, "ts": time.time(),
     }
     with lock_for(p):
         current = read_text(p)
-        if current:  # keep what this replaces, so a bad redraw can be undone
+        if current and keep_previous and isinstance(read_json(p), dict) and read_json(p).get("graph"):
             write_text(Path(project_dir) / PREVIOUS_REL, current)
         write_json(p, payload)
 
 
 def has_previous(project_dir: str | Path) -> bool:
-    return (Path(project_dir) / PREVIOUS_REL).exists()
+    prev = read_json(Path(project_dir) / PREVIOUS_REL)
+    return isinstance(prev, dict) and bool(prev.get("graph"))
 
 
 def revert_diagram(project_dir: str | Path) -> bool:
@@ -61,6 +70,6 @@ def revert_diagram(project_dir: str | Path) -> bool:
 
 def load_diagram(project_dir: str | Path) -> dict:
     data = read_json(_path(project_dir))
-    if not isinstance(data, dict):
-        return {"purpose": "", "mermaid": "", "model": "", "note": "", "ts": 0.0}
-    return data
+    if not isinstance(data, dict) or not isinstance(data.get("graph"), dict):
+        return dict(_EMPTY)  # nothing yet, or an old Mermaid diagram
+    return {**_EMPTY, **data}

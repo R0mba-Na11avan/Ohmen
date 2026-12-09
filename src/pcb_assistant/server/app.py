@@ -296,56 +296,42 @@ def create_app(token: str | None = None) -> FastAPI:
         except Exception as e:
             raise HTTPException(502, f"chat failed: {e}") from e
 
+    @app.get("/diagram", response_model=schemas.DiagramResponse)
+    def diagram_get() -> schemas.DiagramResponse:
+        """The diagram as it stands, free: as-wired is rebuilt from the netlist and the
+        cached block grouping; proposed is the last sketch."""
+        from pcb_assistant.reasoning.diagram import current_diagram
+
+        if STATE.project is None:
+            return schemas.DiagramResponse()
+        return schemas.DiagramResponse(**current_diagram(STATE.project, STATE.design))
+
     @app.post("/diagram", response_model=schemas.DiagramResponse)
     def diagram(req: schemas.DiagramRequest) -> schemas.DiagramResponse:
-        """Mermaid connection/block diagram + inferred purpose. Costs API money.
-
-        Uses the netlist if a schematic is loaded (as-wired); otherwise draws a
-        proposed diagram from the BOM + project memory (a board speced via chat).
-        """
-        from pcb_assistant.reasoning.diagram import NothingToDiagram, generate_diagram
+        """Bring the diagram up to date. Costs one LLM call: as-wired, grouping the
+        parts into blocks (skipped while current unless `force`); with no schematic,
+        sketching a proposed diagram from the BOM + project memory."""
+        from pcb_assistant.reasoning.diagram import NothingToDiagram, current_diagram, generate_diagram
 
         project = _require_project()
         try:
-            out = generate_diagram(project, STATE.design, req.model)
+            generate_diagram(project, STATE.design, req.model, force=req.force)
         except NothingToDiagram as e:
             raise HTTPException(400, str(e)) from e
         except Exception as e:
             raise HTTPException(502, f"diagram failed: {e}") from e
-        return schemas.DiagramResponse(
-            purpose=out["purpose"], mermaid=out["mermaid"], has_previous=True
-        )
-
-    @app.get("/diagram/last", response_model=schemas.DiagramResponse)
-    def diagram_last() -> schemas.DiagramResponse:
-        """The most recent generated diagram (persisted; survives restart)."""
-        from pcb_assistant.reasoning.diagram import normalize_power
-        from pcb_assistant.reasoning.diagram_cache import has_previous, load_diagram
-
-        if STATE.project is None:
-            return schemas.DiagramResponse(purpose="", mermaid="")
-        d = load_diagram(STATE.project)
-        return schemas.DiagramResponse(
-            purpose=d.get("purpose", ""),
-            mermaid=normalize_power(d.get("mermaid", "")),  # repair older saves too
-            note=d.get("note", ""),
-            has_previous=has_previous(STATE.project),
-        )
+        return schemas.DiagramResponse(**current_diagram(project, STATE.design))
 
     @app.post("/diagram/revert", response_model=schemas.DiagramResponse)
     def diagram_revert() -> schemas.DiagramResponse:
-        """Restore the diagram the last regenerate replaced (free; swaps, so it toggles)."""
-        from pcb_assistant.reasoning.diagram import normalize_power
-        from pcb_assistant.reasoning.diagram_cache import load_diagram, revert_diagram
+        """Restore the proposed diagram the last regenerate replaced (free; swaps, so it toggles)."""
+        from pcb_assistant.reasoning.diagram import current_diagram
+        from pcb_assistant.reasoning.diagram_cache import revert_diagram
 
         project = _require_project()
         if not revert_diagram(project):
             raise HTTPException(404, "no previous diagram to restore")
-        d = load_diagram(project)
-        return schemas.DiagramResponse(
-            purpose=d.get("purpose", ""), mermaid=normalize_power(d.get("mermaid", "")), note=d.get("note", ""),
-            has_previous=True,
-        )
+        return schemas.DiagramResponse(**current_diagram(project, STATE.design))
 
     # --- BOM artifact (shared with the agent's tools) ---
 

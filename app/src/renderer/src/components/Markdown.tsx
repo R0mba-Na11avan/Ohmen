@@ -8,7 +8,7 @@ import remarkMath from 'remark-math'
 import rehypeHighlight from 'rehype-highlight'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
-import { renderSvg } from './DiagramTab'
+import { renderSvg } from './mermaidRender'
 import { literalTyped, normalizeMath } from './markdownMath'
 // The source being rendered and whether it is still streaming in: lets a block tell
 // "fence still open" from "finished" without the components object changing per token

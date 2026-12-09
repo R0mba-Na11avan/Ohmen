@@ -41,6 +41,18 @@ All notable changes are listed here. The format follows
 
 ### Changed
 
+- The Diagram tab is redrawn from the netlist. Parts are grouped into blocks
+  once by the model; the wires, power rails and links between blocks come
+  straight from the schematic, so the drawing is always current and redrawing
+  costs nothing. Power sits on the left as a tree from input to each regulator;
+  signals flow left to right. Each rail is a coloured tab on the part that makes
+  it and a ⊤ flag on every block it feeds, instead of a tangle of supply wires.
+  Click a block to focus it and see its parts, power and signals in the side
+  panel; hover a rail to light up where it goes. Multi-unit parts (a dual
+  switch, a quad op-amp) can sit in more than one block. Without a schematic,
+  the diagram is a proposed sketch from the BOM, checked against it.
+- Power rails are recognised more reliably: negative rails (`-12V`), names like
+  `+12C`, and nets fed only by supply pins.
 - Footprints always go through the footprint tool. Asking for one proposes it
   straight away (the approval card is still the gate), and a match in KiCad's
   library is named instead of generating a duplicate. Claude Code with all

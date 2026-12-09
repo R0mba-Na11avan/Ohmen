@@ -28,9 +28,11 @@ PartKind = Literal[
 
 _GROUND = re.compile(r"^(A|D|P|S|C)?GND(_?\w+)?$|^GND[A-Z]?$|^VSS\w*$|^0V$|^EARTH$", re.IGNORECASE)
 _POWER = re.compile(
-    r"^\+?\d+(\.\d+)?V\d*|^\+?\d+V\d+|^V(CC|DD|IN|BUS|BAT|SYS|IO|MAIN|AA|REF)\b|^\+|^VBUS",
+    r"^[+-]?\d+(\.\d+)?V\d*|^[+-]?\d+V\d+|^V(CC|DD|IN|BUS|BAT|SYS|IO|MAIN|AA|REF)\b|^\+|^-\d|^VBUS",
     re.IGNORECASE,
 )
+# A regulator's output pin: VOUT, +VOUT, -VOUT, VOUT1, VO. (Not VOUTA: that's a DAC.)
+_VOUT = re.compile(r"^[+-]?V_?OUT\d?$|^VO$|^VBUS$", re.IGNORECASE)
 _SUPPLY_FUNCS = re.compile(r"^(VCC|VDD|VIN|VIO|VBAT|VS|V\+|AVDD|DVDD|VDDA|VDDIO|PVIN|3V3|VBUS)", re.IGNORECASE)
 
 
@@ -139,14 +141,33 @@ def classify_net(name: str, nodes: list[Node]) -> NetClass:
         return "ground"
     if _POWER.match(name.lstrip("/")):
         return "power"
-    funcs = {(pin_function(n) or "").upper() for n in nodes}
-    if any((n.pintype or "").startswith("power_out") for n in nodes) or funcs & {"VBUS", "VOUT", "VO"}:
+    if any((n.pintype or "").startswith("power_out") for n in nodes):
+        return "power"
+    # A pin named like a regulator output that feeds some part's supply pin.
+    if any(_VOUT.match(pin_function(n) or "") for n in nodes) and any(n.pintype == "power_in" for n in nodes):
+        return "power"
+    # Only supply pins on it (e.g. an MCU's 3V3 pins fed through a 0R or a ferrite):
+    # a branch of a rail, whatever it's called.
+    active = [n for n in nodes if n.pintype and n.pintype not in ("passive", "no_connect")]
+    if active and all(n.pintype == "power_in" for n in active):
         return "power"
     return "signal"
 
 
+def rail_voltage_from_name(name: str) -> float | None:
+    """'+3.3V' -> 3.3, '-12V' -> -12, '-3V3' -> -3.3, '+12C' -> 12; None if none."""
+    bare = name.split("/")[-1]
+    v = voltage_from_name(bare)
+    if v is None:
+        m = re.match(r"^[+-](\d+(?:\.\d+)?)[A-Z]{0,3}$", bare, re.IGNORECASE)
+        v = float(m.group(1)) if m else None
+    if v is not None and bare.startswith("-"):
+        v = -v
+    return v
+
+
 def _rail_voltage(name: str, nodes: list[Node]) -> float | None:
-    v = voltage_from_name(name)
+    v = rail_voltage_from_name(name)
     if v is None and any((pin_function(n) or "").upper() == "VBUS" for n in nodes):
         return 5.0  # USB VBUS
     return v
