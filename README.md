@@ -28,9 +28,10 @@ a part on the wrong rail, a boot strap pulled the wrong way. Ohmen catches
 those before you order boards, and shows you the datasheet page that proves each
 finding.
 
-**It never edits your design.** It reads the project folder (KiCad can stay open
-or closed), and every board-critical claim either cites a source or says it
-couldn't verify.
+**It never edits your schematic or board.** It reads the project folder (KiCad
+can stay open or closed), and every board-critical claim either cites a source
+or says it couldn't verify. The one thing it adds to your KiCad project is a
+footprint you accept, in its own `ohmen.pretty` library.
 
 ## Features
 
@@ -40,8 +41,11 @@ couldn't verify.
   verify / cosmetic, each with its evidence, and you can dismiss what you've
   already judged.
 - **A copilot you can talk to.** Ask about your board in chat. The agent can
-  run checks, read datasheet pages, edit the BOM and draw diagrams, and shows
-  each step as it works.
+  run checks, read datasheet pages, edit the BOM, propose footprints and redraw
+  the block diagram, and shows each step as it works. A reply can include a
+  live, interactive visual: a circuit with its current paths lit up, a
+  switching cycle step by step, a filter with sliders and a Bode plot. Visuals
+  run sandboxed, away from the app and your files.
 - **Datasheet library.** Datasheets are fetched automatically into your project
   folder (or drop in your own PDFs), searched, and cited page by page.
 - **BOM.** Filled from the schematic, editable by hand or by the agent, with
@@ -49,8 +53,15 @@ couldn't verify.
   agent pick before placing them merge into their schematic row once you place
   them, so nothing is counted twice; unclear matches ask you first. Parts marked
   DNP or excluded from the BOM in KiCad stay off it. Exports to Excel or CSV.
-- **Block diagram.** A diagram of the board's power and signal flow, drawn from
-  the netlist.
+- **Footprints.** The copilot builds a footprint from the datasheet's package
+  drawing (IPC-7351B land math for standard packages, or an explicit land
+  pattern for connectors and modules), with pads numbered after the symbol's
+  pins. Nothing is written until you accept the card, which shows KiCad's own
+  drawing of it and every dimension with its datasheet page.
+- **Block diagram.** The board's power and signal flow, drawn from the
+  netlist. The model groups parts into blocks once; wires, power rails and links
+  between blocks come straight from the schematic, so the diagram stays current.
+  Without a schematic yet, it sketches a proposed diagram from the BOM.
 - **Bring your own model.** Anthropic, Google Gemini, OpenAI, or a local model
   through Ollama, LM Studio or any OpenAI-compatible endpoint. Experimental:
   use a ChatGPT plan through the Codex CLI.
@@ -136,7 +147,9 @@ to the download. Turn checks off in Settings › About.
 Ohmen writes its working files (chats, BOM, findings, cached datasheet
 text) into a `.pcb_assistant/` folder inside your project, and datasheet PDFs
 into `datasheets/`. Add `.pcb_assistant/` to your project's `.gitignore` if you
-version your board.
+version your board. Footprints you accept go into `ohmen.pretty/`, which Ohmen
+adds to the project's `fp-lib-table` (backing up an existing table to
+`fp-lib-table.ohmen-backup` first).
 
 ## Uninstall
 
@@ -148,7 +161,8 @@ version your board.
 
 Uninstalling never touches your KiCad projects. To remove what Ohmen
 added to a project, delete its `.pcb_assistant/` folder (and `datasheets/` if
-you don't want the PDFs).
+you don't want the PDFs). Keep `ohmen.pretty/` and its `fp-lib-table` entry if
+your board uses footprints Ohmen made.
 
 ## Cost and privacy
 
@@ -159,7 +173,9 @@ you don't want the PDFs).
 - **What leaves your computer:** your netlist, the datasheet pages being
   discussed and your chat messages go to the model provider you choose. Part
   numbers go to DigiKey and manufacturer sites when fetching datasheets or
-  prices. With a local model, design data stays on your machine.
+  prices. With a local model, design data stays on your machine. A chat visual
+  may load a chart or drawing library from a public CDN (cdnjs, jsDelivr or
+  unpkg).
 - **Nothing is sent to this project.** There is no telemetry and no account.
 - API keys are stored encrypted with your operating system's keychain (DPAPI on
   Windows; GNOME Keyring or KWallet on Linux).
