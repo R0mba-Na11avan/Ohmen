@@ -31,8 +31,8 @@ _POWER = re.compile(
     r"^[+-]?\d+(\.\d+)?V\d*|^[+-]?\d+V\d+|^V(CC|DD|IN|BUS|BAT|SYS|IO|MAIN|AA|REF)\b|^\+|^-\d|^VBUS",
     re.IGNORECASE,
 )
-# A regulator's output pin: VOUT, +VOUT, -VOUT, VOUT1, VO.
-_VOUT = re.compile(r"^[+-]?V_?OUT\w*$|^VO$|^VBUS$", re.IGNORECASE)
+# A regulator's output pin: VOUT, +VOUT, -VOUT, VOUT1, VO. (Not VOUTA: that's a DAC.)
+_VOUT = re.compile(r"^[+-]?V_?OUT\d?$|^VO$|^VBUS$", re.IGNORECASE)
 _SUPPLY_FUNCS = re.compile(r"^(VCC|VDD|VIN|VIO|VBAT|VS|V\+|AVDD|DVDD|VDDA|VDDIO|PVIN|3V3|VBUS)", re.IGNORECASE)
 
 
@@ -141,7 +141,10 @@ def classify_net(name: str, nodes: list[Node]) -> NetClass:
         return "ground"
     if _POWER.match(name.lstrip("/")):
         return "power"
-    if any((n.pintype or "").startswith("power_out") or _VOUT.match(pin_function(n) or "") for n in nodes):
+    if any((n.pintype or "").startswith("power_out") for n in nodes):
+        return "power"
+    # A pin named like a regulator output that feeds some part's supply pin.
+    if any(_VOUT.match(pin_function(n) or "") for n in nodes) and any(n.pintype == "power_in" for n in nodes):
         return "power"
     # Only supply pins on it (e.g. an MCU's 3V3 pins fed through a 0R or a ferrite):
     # a branch of a rail, whatever it's called.

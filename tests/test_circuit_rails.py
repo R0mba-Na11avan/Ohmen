@@ -61,6 +61,17 @@ def test_signals_stay_signals(board):
     assert cmap.nets["GND"].net_class == "ground"
 
 
+def test_a_dac_output_named_vout_is_a_signal():
+    d = _design(
+        {"DAC_OUT": [("U3", "8", "VOUTA_8", "output"), ("U4", "3", "IN+_3", "input")],
+         "VREG": [("U1", "5", "VOUT_5", "output"), ("U4", "8", "V+_8", "power_in")]},
+        {"U3": "MCP4822", "U4": "OPA2810", "U1": "LDO"},
+    )
+    cmap = cm.build_circuit_map(d)
+    assert cmap.nets["DAC_OUT"].net_class == "signal"
+    assert cmap.nets["VREG"].net_class == "power"
+
+
 @pytest.mark.parametrize("name,v", [("-5V", -5), ("-3V3", -3.3), ("+5V", 5), ("+12C", 12), ("+24VA", 24), ("VBAT", None)])
 def test_rail_voltage_from_name(name, v):
     assert cm.rail_voltage_from_name(name) == (pytest.approx(v) if v is not None else None)

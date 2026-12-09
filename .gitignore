@@ -52,3 +52,6 @@ Thumbs.db
 .idea/
 .vscode/
 .impeccable/
+
+# boards used for local golden tests only; never committed
+tests/fixtures/local/
