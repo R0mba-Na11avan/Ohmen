@@ -48,7 +48,7 @@ couldn't verify.
   optional DigiKey lookups for stock, pricing and lifecycle. Parts you or the
   agent pick before placing them merge into their schematic row once you place
   them, so nothing is counted twice; unclear matches ask you first. Parts marked
-  DNP or excluded from the BOM in KiCad stay off it. Exports to CSV.
+  DNP or excluded from the BOM in KiCad stay off it. Exports to Excel or CSV.
 - **Block diagram.** A diagram of the board's power and signal flow, drawn from
   the netlist.
 - **Bring your own model.** Anthropic, Google Gemini, OpenAI, or a local model

@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - Visuals in the chat. The copilot can show a live, interactive page in a
@@ -24,7 +26,8 @@ All notable changes are listed here. The format follows
   stay as typed, and Backspace right after a conversion undoes it. Pasted
   markdown is formatted, code copied from VS Code lands as a code block, and
   Ctrl+Shift+V pastes plain text.
-
+- BOM export to Excel: a formatted sheet with board and order costs. It's the
+  default; CSV is still there for distributor imports.
 - Footprints for connectors and modules. A land pattern can now have rows of
   pads, slotted and non-plated holes, turned pads, pads without paste or mask,
   chamfered pads, and a body that is offset or not a rectangle.
@@ -50,7 +53,9 @@ All notable changes are listed here. The format follows
   Click a block to focus it and see its parts, power and signals in the side
   panel; hover a rail to light up where it goes. Multi-unit parts (a dual
   switch, a quad op-amp) can sit in more than one block. Without a schematic,
-  the diagram is a proposed sketch from the BOM, checked against it.
+  the diagram is a proposed sketch from the BOM, checked against it. Diagrams
+  saved by 0.1.2 aren't carried over: draw it once (one model call to group the
+  parts) and it stays current from then on.
 - Power rails are recognised more reliably: negative rails (`-12V`), names like
   `+12C`, and nets fed only by supply pins.
 - Footprints always go through the footprint tool. Asking for one proposes it
@@ -158,6 +163,7 @@ First public release.
 - Stopping a reply mid design-review stops the chat, but reviewers already
   running finish their current call.
 
+[0.2.0]: https://github.com/R0mba-Na11avan/Ohmen/releases/tag/v0.2.0
 [0.1.2]: https://github.com/R0mba-Na11avan/Ohmen/releases/tag/v0.1.2
 [0.1.1]: https://github.com/R0mba-Na11avan/Ohmen/releases/tag/v0.1.1
 [0.1.0]: https://github.com/R0mba-Na11avan/Ohmen/releases/tag/v0.1.0
