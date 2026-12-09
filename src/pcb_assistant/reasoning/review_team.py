@@ -93,7 +93,7 @@ def blocks_from_understanding(
 ) -> list[tuple[str, str]] | None:
     """High depth with a project: the board understanding's blocks are the split
     (one call that also answers chat's "why is this here?"). None on failure."""
-    from pcb_assistant.analysis.understanding import understand
+    from pcb_assistant.analysis.understanding import part_refs, understand
 
     try:
         u = understand(project_dir, design, model_spec)
@@ -103,7 +103,7 @@ def blocks_from_understanding(
     out = []
     for b in u.blocks[:MAX_REVIEWERS]:
         name = re.sub(r"[^a-z0-9]+", "-", b.name.lower()).strip("-") or f"block-{len(out) + 1}"
-        out.append((name, f"{b.name} — {b.purpose} Parts: {', '.join(b.refs)}"))
+        out.append((name, f"{b.name} — {b.purpose} Parts: {', '.join(part_refs(b.refs, design))}"))
     return out or None
 
 
