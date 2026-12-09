@@ -478,6 +478,27 @@ export interface FindingCounts {
   muted: number
 }
 
+// A visual the agent showed in a turn (show_visual): served to a sandboxed frame
+// from ohmen-visual://chat/<id>.
+export interface ChatVisual {
+  id: string
+  title: string
+  height: number
+}
+
+// show_visual's tool result, "Visual shown [<id>] <height>px: <title>" — how a
+// reloaded turn finds its visuals (agent/chat_visuals.py SHOWN).
+const VISUAL_SHOWN = /^Visual shown \[([0-9a-f]{16})\] (\d+)px: (.*)$/
+
+export function visualsFromTools(tools: { kind: string; name: string; info: string }[]): ChatVisual[] | undefined {
+  const out = tools.flatMap((t) => {
+    if (t.kind !== 'result' || t.name !== 'show_visual') return []
+    const m = VISUAL_SHOWN.exec(t.info.split('\n')[0])
+    return m ? [{ id: m[1], height: Number(m[2]), title: m[3] }] : []
+  })
+  return out.length ? out : undefined
+}
+
 export interface ChatHandlers {
   onSession?(chatId: string): void
   onThinking?(text: string): void
@@ -488,6 +509,7 @@ export interface ChatHandlers {
   onFindings?(counts: FindingCounts): void
   onDiagram?(mermaid: string, note: string): void
   onFootprint?(id: string): void
+  onVisual?(visual: ChatVisual): void
   onNotice?(text: string): void
   onCondensing?(): void
   onCondensed?(event: CondenseEvent): void
@@ -604,6 +626,9 @@ export async function streamChat(
         break
       case 'footprint':
         h.onFootprint?.(f.id)
+        break
+      case 'visual':
+        h.onVisual?.({ id: f.id, title: f.title, height: f.height })
         break
       case 'notice':
         h.onNotice?.(f.text)

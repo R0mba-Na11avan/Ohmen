@@ -210,3 +210,7 @@ class ChatStore:
         if s:  # its attachments go with it
             ids = [i.get("id", "") for t in s.get("transcript", []) for i in t.get("images", [])]
             delete_images(self.path.parent / IMAGES_REL.name, ids)
+            from pcb_assistant.agent.chat_visuals import VISUALS_REL, delete_visuals, shown_ids
+
+            shown = [v for t in s.get("transcript", []) for v in shown_ids(t.get("tools", []))]
+            delete_visuals(self.path.parent / VISUALS_REL.name, shown)

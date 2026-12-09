@@ -21,6 +21,7 @@ interface AppSettings {
   projectClick?: 'folder' | 'kicad'
   autoCheck?: boolean
   updateChecks?: boolean
+  visualPlacement?: 'above' | 'below'
 }
 
 // Mirrors UpdateStatus in src/main/updater.ts.

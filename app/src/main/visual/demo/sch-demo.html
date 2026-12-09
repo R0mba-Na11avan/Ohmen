@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ohmen.sch demo</title>
+<style>
+  :root {
+    --ink: #E4EAE6; --ink-2: #9FB0A8; --ink-3: #6B7C74;
+    --line: #26332D; --line-strong: #35453D;
+    --surface: #141D19; --bg: #0E1512;
+    --copper: #D68A4C; --copper-bright: #EEA766; --agent: #A374CE;
+    --critical: #E5484D; --caution: #E0912F; --ok: #46C88A;
+    --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--ink); font: 13px var(--font-sans); }
+  section { margin-bottom: 28px; border-bottom: 1px solid var(--line); padding-bottom: 20px; }
+  h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+  button { background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 12px; margin: 0 6px 10px 0; font: inherit; cursor: pointer; }
+  button[aria-pressed="true"] { border-color: var(--copper); color: var(--copper-bright); }
+</style>
+<script src="../ohmenSch.js"></script>
+</head>
+<body>
+
+<section>
+  <h2>Buck converter</h2>
+  <button id="on" aria-pressed="false">switch on</button>
+  <button id="off" aria-pressed="false">switch off</button>
+  <div id="buck"></div>
+</section>
+
+<section>
+  <h2>Inverting amplifier</h2>
+  <div id="amp"></div>
+</section>
+
+<section>
+  <h2>NPN LED driver</h2>
+  <div id="driver"></div>
+</section>
+
+<section>
+  <h2>Regulator IC</h2>
+  <div id="reg"></div>
+</section>
+
+<section>
+  <h2>Symbols, every direction</h2>
+  <div id="symbols"></div>
+</section>
+
+<script>
+  const sch = ohmen.sch
+
+  // (a) Buck converter
+  {
+    const d = sch.create('#buck', { width: 30, height: 12 })
+    const vin = d.source({ at: [3, 4], dir: 'down', label: 'VIN', value: '12 V' })
+    const q = d.nmos({ at: [9, 5], rotate: 270, label: 'Q1' })
+    const dd = d.schottky({ at: [13, 8], dir: 'up', label: 'D1' })
+    const l = d.inductor({ at: [15, 3], label: 'L1', value: '22 µH' })
+    const c = d.capacitor({ at: [21, 4], dir: 'down', label: 'C1', value: '47 µF' })
+    const r = d.resistor({ at: [26, 4], dir: 'down', label: 'RL', value: '10 Ω' })
+    d.netLabel({ at: [9, 6], label: 'PWM', dir: 'down' })
+    d.wire([9, 5], [9, 6])
+
+    const wIn = d.wire(vin.a, [3, 3], q.d)
+    const wSw = d.wire(q.s, [13, 3])
+    const wNode = d.wire([13, 3], l.a)
+    const wDiodeTop = d.wire(dd.cathode, [13, 3])
+    const wOut = d.wire(l.b, [26, 3], r.a)
+    const wCapTop = d.wire([21, 3], c.a)
+    const wCapBottom = d.wire(c.b, [21, 9])
+    const wDiodeBottom = d.wire(dd.anode, [13, 9])
+    const wSourceBottom = d.wire(vin.b, [3, 9])
+    const wBottomLeft = d.wire([3, 9], [13, 9])
+    const wBottomMid = d.wire([13, 9], [21, 9])
+    const wBottomRight = d.wire([21, 9], [26, 9])
+    const wLoad = d.wire(r.b, [26, 9])
+    const gnd = d.ground({ at: [17, 9] })
+    const vout = d.probe([24, 3], 'VOUT 5.0 V')
+
+    const onLoop = [vin, wIn, q, wSw, wNode, l, wOut, r, wLoad, wBottomRight, wBottomMid, wBottomLeft, wSourceBottom]
+    const offLoop = [wNode, l, wOut, r, wLoad, wBottomRight, wBottomMid, wDiodeBottom, dd, wDiodeTop]
+
+    function show(on) {
+      d.clear()
+      document.getElementById('on').setAttribute('aria-pressed', on)
+      document.getElementById('off').setAttribute('aria-pressed', !on)
+      const loop = d.group(on ? onLoop : offLoop)
+      loop.highlight()
+      d.group(on ? [dd, wDiodeTop, wDiodeBottom] : [vin, wIn, q, wSw, wSourceBottom, wBottomLeft]).dim()
+      d.group(c, wCapTop, wCapBottom).highlight(true, 'var(--ok)')
+      if (on) {
+        d.flow([[3, 7], [3, 3], q.d, q, q.s, [26, 3], [26, 9], [3, 9], [3, 7]])
+      } else {
+        d.flow([[13, 3], [26, 3], [26, 9], [13, 9], [13, 3]])
+      }
+      d.flow([[21, 3], [21, 9]], { color: 'var(--ok)', reverse: !on, speed: 0.6 })
+    }
+    document.getElementById('on').onclick = () => show(true)
+    document.getElementById('off').onclick = () => show(false)
+    if (location.hash !== '#idle') show(location.hash !== '#off')
+  }
+
+  // (b) Inverting op-amp
+  {
+    const d = sch.create('#amp', { width: 24, height: 12 })
+    const a = d.opamp({ at: [12, 6], power: true, label: 'U1', value: 'TL072' })
+    const rin = d.resistor({ at: [6, 5], label: 'R1', value: '10k' })
+    const rf = d.resistor({ at: [12, 1], label: 'R2', value: '100k', length: 4 })
+    d.netLabel({ at: [4, 5], label: 'VIN', dir: 'left' })
+    d.wire([4, 5], rin.a)
+    d.wire(rin.b, a.inn)
+    d.wire([10, 5], [10, 1], rf.a)
+    d.wire(rf.b, [18, 1], [18, 6])
+    d.wire(a.out, [20, 6])
+    d.netLabel({ at: [20, 6], label: 'VOUT' })
+    d.wire(a.inp, [11, 7], [11, 8])
+    d.ground({ at: [11, 8] })
+    d.vcc({ at: a.vp, label: '+12V' })
+    d.wire(a.vn, [14, 9])
+    d.netLabel({ at: [14, 9], label: '-12V', dir: 'down' })
+    d.text({ at: [5, 10.5], text: 'gain = -R2/R1 = -10', anchor: 'start' })
+  }
+
+  // (c) NPN LED driver
+  {
+    const d = sch.create('#driver', { width: 20, height: 14 })
+    const v = d.vcc({ at: [11, 2], label: '5V' })
+    const r = d.resistor({ at: [11, 2], dir: 'down', label: 'R2', value: '220' })
+    const led = d.led({ at: r.b, dir: 'down', label: 'D1', value: 'red' })
+    const q = d.npn({ at: [9, 10], label: 'Q1', value: 'MMBT3904' })
+    d.wire(led.cathode, q.c)
+    const rb = d.resistor({ at: [5, 10], label: 'R1', value: '1k' })
+    d.wire(rb.b, q.b)
+    d.netLabel({ at: [4, 10], label: 'GPIO', dir: 'left' })
+    d.wire([4, 10], rb.a)
+    d.ground({ at: q.e })
+    led.highlight(true, 'var(--critical)')
+    d.flow([v, r, led, q.c, q, q.e])
+    d.probe(q.c, '0.2 V', { side: 'right' })
+  }
+
+  // (d) 8-pin regulator
+  {
+    const d = sch.create('#reg', { width: 34, height: 14 })
+    const u = d.ic({
+      at: [14, 3], width: 6, label: 'U2', value: 'TPS54331',
+      pinsLeft: ['VIN', 'EN', 'SS', 'RT'],
+      pinsRight: ['BOOT', 'PH', 'COMP', 'VSNS'],
+      pinsBottom: ['GND']
+    })
+    d.vcc({ at: [6, 3], label: '12V' })
+    const cin = d.capacitor({ at: [6, 4], dir: 'down', label: 'C1', value: '10µF' })
+    d.wire([6, 3], cin.a)
+    d.wire([6, 4], u.pin('VIN'))
+    d.ground({ at: cin.b })
+    d.netLabel({ at: u.pin('EN'), label: 'EN', dir: 'left' })
+    const css = d.capacitor({ at: [9, 8], dir: 'down', label: 'C2', value: '10nF' })
+    d.wire(u.pin('SS'), css.a)
+    d.ground({ at: css.b })
+    d.netLabel({ at: u.pin('RT'), label: 'RT', dir: 'left' })
+
+    const cboot = d.capacitor({ at: [22, 4], dir: 'right', label: 'C3', value: '100nF' })
+    d.wire(u.pin('BOOT'), cboot.a)
+    d.wire(cboot.b, [25, 6])
+    d.wire(u.pin('PH'), [27, 6])
+    d.netLabel({ at: [27, 6], label: 'SW' })
+    d.netLabel({ at: u.pin('COMP'), label: 'COMP' })
+    d.netLabel({ at: u.pin('VSNS'), label: 'FB' })
+    d.ground({ at: u.pin('GND') })
+  }
+
+  // Symbol sheet: every two-terminal part in the four directions, plus transistors.
+  {
+    const d = sch.create('#symbols', { width: 36, height: 30 })
+    const types = ['resistor', 'capacitor', 'inductor', 'diode', 'led', 'zener', 'schottky']
+    const more = ['battery', 'source', 'currentSource', 'switch', 'fuse']
+    types.forEach((t, i) => d[t]({ at: [1 + i * 5, 2], label: 'X1', value: t.slice(0, 6) }))
+    more.forEach((t, i) => d[t]({ at: [1 + i * 5, 5], label: 'X1', value: t.slice(0, 6) }))
+    d.capacitor({ at: [26, 5], polarized: true, label: 'C1', value: 'polar' })
+    d.source({ at: [31, 5], ac: true, label: 'V1', value: 'ac' })
+    ;[...types, ...more].forEach((t, i) => {
+      const x = 3 + (i % 6) * 6
+      const y = 7 + Math.floor(i / 6) * 4
+      d[t]({ at: [x, i % 2 ? y + 3 : y], dir: i % 2 ? 'up' : 'down', label: 'X', value: 'val' })
+    })
+    ;['npn', 'pnp', 'nmos', 'pmos'].forEach((t, i) => {
+      d[t]({ at: [2 + i * 5, 18], label: 'Q1', value: t })
+      d[t]({ at: [4 + i * 5, 24], flip: true, label: 'Q2' })
+      d[t]({ at: [3 + i * 5, 29], rotate: 270, label: 'Q3' })
+    })
+    d.switch({ at: [24, 18], closed: true, label: 'S1', value: 'closed' })
+    d.opamp({ at: [24, 23], flip: true, label: 'U1', value: 'flip' })
+    d.resistor({ at: [31, 18], dir: 'left', label: 'R', value: 'left' })
+  }
+</script>
+</body>
+</html>

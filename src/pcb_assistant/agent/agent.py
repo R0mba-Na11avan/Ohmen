@@ -97,6 +97,16 @@ a signal path, a state machine). The board's block diagram is still update_diagr
 job — don't redraw it in chat. Write math as LaTeX: \\( … \\) inline, and $$ on \
 lines of their own around a displayed equation. Never a single $ for math: it \
 stays a dollar sign.
+- Visuals: show_visual puts a live, interactive HTML page in the chat (circuits \
+drawn with the ohmen.sch symbol library, simulators, step-throughs, sliders, \
+plots). Use one when the engineer asks you to draw, show, simulate or walk \
+through something, or when the idea is spatial or changes over time: a current \
+path, a switching cycle, timing, a waveform, a filter response, a pinout, a \
+sequence of steps. A small static flow stays a ```mermaid block; everything else \
+stays text. Never draw to decorate an answer, and never redraw the board's block \
+diagram. Call visual_guide first, preview_visual before show_visual, and after it \
+say what to notice or try instead of restating the page. A ```html fence is shown \
+as code, not rendered.
 
 {context}
 """
@@ -841,6 +851,60 @@ def build_toolset(
         Pass the full new text; anything past the char cap is cut."""
         memory.rewrite(markdown)
         return f"Notes rewritten ({len(memory.read().strip())}/{memory.max_chars} chars)."
+
+    from pcb_assistant.agent import chat_visuals as _visuals
+
+    try:
+        _sees = _capability(model_spec).supports_vision
+    except ValueError:
+        _sees = False
+    _previews = {"n": 0}
+
+    @toolset.tool_plain
+    def visual_guide() -> str:
+        """How to write a visual (page rules, theme colors, the ohmen.sch schematic
+        library). Call it before the first preview_visual of a chat."""
+        from pcb_assistant.agent.visual_guide import GUIDE
+
+        return GUIDE
+
+    @toolset.tool_plain
+    def preview_visual(html: str):
+        """Render a visual's HTML page off-screen and get back a screenshot, its
+        contentHeight and the console. Check it before show_visual; fix and
+        preview again if something is off."""
+        _previews["n"] += 1
+        if _previews["n"] > _visuals.MAX_PREVIEWS:
+            return "Preview limit reached for this turn: show it now with show_visual."
+        try:
+            out = _visuals.preview(html)
+        except _visuals.PreviewUnavailable:
+            return "Can't preview here (no desktop app): show it with your best estimate of its height."
+        except Exception as e:
+            return f"preview failed: {e}"
+        lines = [f"contentHeight: {out['height']}px (pass it to show_visual)"]
+        logs = [f"[{c.get('level')}] {c.get('text')}" for c in out["console"]][:20]
+        lines.append("console:\n" + "\n".join(logs) if logs else "console: clean")
+        text = "\n".join(lines)
+        if not _sees or not out["png"]:
+            return text + "\n(No screenshot: this model can't read images.)"
+        from pydantic_ai import BinaryContent, ToolReturn
+
+        return ToolReturn(return_value=text, content=[BinaryContent(data=out["png"], media_type="image/png")])
+
+    @toolset.tool_plain
+    def show_visual(html: str, title: str, height: int) -> str:
+        """Show a finished visual in the chat, above your answer. `height` is the
+        contentHeight preview_visual reported. Don't restate the page in prose."""
+        if _previews["n"] == 0 and _visuals.preview_available():
+            return "Preview it first with preview_visual(html), then pass its contentHeight here."
+        try:
+            vid = _visuals.save_visual(project_dir, html)
+        except ValueError as e:
+            return f"Not shown: {e}"
+        h = max(_visuals.MIN_HEIGHT, min(_visuals.MAX_HEIGHT, int(height or 0)))
+        title = " ".join((title or "Visual").split())[:120]
+        return f"Visual shown [{vid}] {h}px: {title}"
 
     return toolset
 

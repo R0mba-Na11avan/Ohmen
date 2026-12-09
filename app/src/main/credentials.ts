@@ -30,6 +30,7 @@ export interface Settings {
   projectClick?: 'folder' | 'kicad' // clicking the project name in the header
   autoCheck?: boolean // re-run the free rule checks when the schematic changes
   updateChecks?: boolean // look for a newer release now and then (default on)
+  visualPlacement?: 'above' | 'below' // chat visuals relative to the answer (default above)
   localBaseUrl?: string
   localOverrides?: Overrides
   engines?: EngineSettings

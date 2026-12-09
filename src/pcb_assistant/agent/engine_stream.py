@@ -25,7 +25,7 @@ from typing import Any, AsyncIterator
 from pcb_assistant.agent.chat_images import image_path
 from pcb_assistant.agent.chats import ChatStore
 from pcb_assistant.agent.condense import seed as condense_seed
-from pcb_assistant.agent.stream import follow_up_frames, merge_progress, record_stopped
+from pcb_assistant.agent.stream import VISUAL_TOOLS, follow_up_frames, merge_progress, record_stopped
 
 SEED_TURNS = 12
 SEED_CHARS_PER_ANSWER = 1500
@@ -268,6 +268,8 @@ async def run_engine_stream(
                 yield ev
             elif ev["type"] == "tool_call":
                 args = ev.get("args")
+                if ev["name"] in VISUAL_TOOLS:
+                    args = {}  # the page itself: kept out of the frame
                 tools.append({"kind": "call", "name": ev["name"], "info": ""})
                 could_write = could_write or ev["name"].split(":")[0] in _CAN_WRITE
                 yield {"type": "tool_call", "name": ev["name"], "args": args if isinstance(args, (dict, str)) else str(args)}

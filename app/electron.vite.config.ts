@@ -13,7 +13,7 @@ const CSP = [
   "font-src 'self' data:",
   "connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*",
   "object-src 'none'",
-  "frame-src 'none'",
+  "frame-src ohmen-visual:", // chat visuals: sandboxed frames on their own scheme
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ')

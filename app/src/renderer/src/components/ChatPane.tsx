@@ -14,7 +14,9 @@ import {
   type ChatImage,
   type ChatPrompt,
   type ChatSessionSummary,
+  type ChatVisual,
   type CondenseEvent,
+  visualsFromTools,
   type FindingCounts,
   type RateLimitInfo,
   type ReviewerRow,
@@ -27,6 +29,7 @@ import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useSteadyText } from '../hooks/useSteadyText'
 import { color, radius, type } from '../theme'
 import { relTime } from '../time'
+import { Composer, type ComposerHandle } from './Composer'
 import { MermaidView } from './DiagramTab'
 import { FootprintCard } from './FootprintCard'
 import { EffortPicker } from './EffortPicker'
@@ -36,6 +39,8 @@ import { ModelPicker } from './ModelPicker'
 import { PromptCard } from './PromptCard'
 import { ReviewTeam, applyProgress, compact, usageLine } from './ReviewTeam'
 import { ToolTrace, type ToolEvent } from './ToolTrace'
+import { VisualFrame } from './VisualFrame'
+import { useVisualPlacement } from '../visualPlacement'
 
 interface Turn {
   q: string
@@ -50,6 +55,7 @@ interface Turn {
   review?: FindingCounts | 'ran' // live counts, or 'ran' when reloaded from history
   diagram?: { note: string; mermaid?: string } // mermaid only live; history keeps the note
   footprints?: string[] // generated footprint proposals awaiting (or past) the engineer's call
+  visuals?: ChatVisual[] // live pages the agent showed (show_visual)
   notices?: string[] // e.g. "continuing on your API key"
   prompts?: { prompt: ChatPrompt; outcome?: string }[] // Claude Code asking mid-turn (live only)
   stopped?: boolean // the user stopped the reply part-way
@@ -297,7 +303,6 @@ function AgentReply({ text, live }: { text: string; live: boolean }) {
 // Reading column: the thread and composer share it, centered in whatever width
 // the window gives (the leftover splits evenly instead of piling up on the right).
 const COLUMN = { width: '100%', maxWidth: 780, margin: '0 auto' } as const
-const COMPOSER_MAX = 168 // px, ~8 lines
 
 // Session sidebar: drag its edge to resize (double-click resets). Remembered per viewer.
 const SIDEBAR = { min: 180, max: 480, initial: 280 }
@@ -479,11 +484,12 @@ export function ChatPane({
   const [dropping, setDropping] = useState(false)
   const [preview, setPreview] = useState<{ name: string; url: string } | null>(null)
   const closePreview = useCallback(() => setPreview(null), [])
-  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const inputRef = useRef<ComposerHandle>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const { model, info: modelInfo } = models
   const [effort, setEffortState] = useState<Effort>(getEffort)
   const reducedMotion = useReducedMotion()
+  const placement = useVisualPlacement()
 
   // A new chat (nothing picked, nothing said) shows the greeting with the composer
   // centred under it; once there is a conversation the composer docks at the
@@ -532,36 +538,6 @@ export function ChatPane({
     })
   }
 
-  // Composer grows with its wrapped text up to ~8 lines, then scrolls. Sizing is
-  // border-box and scrollHeight excludes the border, so add it back — otherwise the
-  // box is 2px short, always overflows, and wheel-scrolls (the text wobbles).
-  // Hidden (another tab), everything measures 0 — skip, and re-measure when the
-  // box gets a width again, or it would collapse to its padding.
-  const fitComposer = useCallback(() => {
-    const el = inputRef.current
-    if (!el || el.offsetParent === null) return
-    el.style.height = 'auto'
-    const border = el.offsetHeight - el.clientHeight
-    const want = el.scrollHeight + border
-    el.style.height = `${Math.min(want, COMPOSER_MAX)}px`
-    el.style.overflowY = want > COMPOSER_MAX ? 'auto' : 'hidden'
-  }, [])
-  useLayoutEffect(fitComposer, [msg, fitComposer])
-  useEffect(() => {
-    const el = inputRef.current
-    if (!el) return
-    let lastWidth = -1
-    const ro = new ResizeObserver(([entry]) => {
-      const w = entry.contentRect.width
-      if (w !== lastWidth) {
-        lastWidth = w
-        fitComposer()
-      }
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [fitComposer])
-
   async function loadSessions(select?: string) {
     try {
       const s = await listChats()
@@ -596,6 +572,7 @@ export function ChatPane({
             : undefined,
           diagram: diagramFromTools(t.tools ?? []),
           footprints: footprintsFromTools(t.tools ?? []),
+          visuals: visualsFromTools(t.tools ?? []),
           condensed: d.condenses?.findLast((c) => c.at_turn === i),
         })),
       )
@@ -611,6 +588,7 @@ export function ChatPane({
     setTurns([])
     setTrailingCondense(null)
     setMsg('')
+    inputRef.current?.clear()
     attachments.forEach((a) => URL.revokeObjectURL(a.url))
     setAttachments([])
     setAttachError(null)
@@ -701,8 +679,9 @@ export function ChatPane({
     }
   }, [])
 
-  async function send() {
-    const q = msg.trim()
+  // `typed` is the composer's text at the keypress, ahead of `msg` by a render at most.
+  async function send(typed: string = msg) {
+    const q = typed.trim()
     const picked = attachments
     if ((!q && picked.length === 0) || busy || sendBlock) return
     if (empty && !reducedMotion && dockRef.current && mainRef.current) {
@@ -712,6 +691,7 @@ export function ChatPane({
       if (g) setExitGreeting({ text: greeting, style: { top: g.top - m.top, left: g.left - m.left, width: g.width } })
     }
     setMsg('')
+    inputRef.current?.clear()
     setAttachments([])
     setAttachError(null)
     setBusy(true)
@@ -757,6 +737,7 @@ export function ChatPane({
         onDiagramChanged()
       },
       onFootprint: (id) => patchLast((t) => ({ ...t, footprints: [...(t.footprints ?? []), id] })),
+      onVisual: (v) => patchLast((t) => ({ ...t, visuals: [...(t.visuals ?? []), v] })),
       onNotice: (text) => patchLast((t) => ({ ...t, notices: [...(t.notices ?? []), text] })),
       onCondensing: () => patchLast((t) => ({ ...t, condensing: true })),
       onCondensed: (event) => patchLast((t) => ({ ...t, condensing: false, condensed: event })),
@@ -1035,9 +1016,12 @@ export function ChatPane({
 
                 {t.footprints?.map((id) => <FootprintCard key={id} id={id} />)}
 
+                {/* the agent's live visuals: above the answer, or below it (Settings › General) */}
+                {placement === 'above' && t.visuals?.map((v) => <VisualFrame key={v.id} visual={v} />)}
                 {(t.a || (live(i) && !t.error) || (!t.error && !t.stopped && t.tools.length === 0)) && (
                   <AgentReply text={t.a} live={live(i)} />
                 )}
+                {placement === 'below' && t.visuals?.map((v) => <VisualFrame key={v.id} visual={v} />)}
                 {t.stopped && (
                   <div style={{ marginTop: 6, fontSize: type.size.xs, color: color.inkMuted }}>Stopped.</div>
                 )}
@@ -1160,38 +1144,24 @@ export function ChatPane({
                 ))}
               </div>
             )}
-            {/* Enter sends; Shift+Enter adds a line (skipped mid-IME composition);
+            {/* markdown as you type. Enter sends, Shift+Enter adds a line or list item;
                 Esc stops a reply in flight. */}
-            <textarea
+            <Composer
               ref={inputRef}
-              rows={1}
-              style={{ resize: 'none', lineHeight: type.line.base, overflowY: 'hidden' }}
-              placeholder={empty ? 'Ask about parts, the schematic, or the BOM…' : 'Reply…'}
-              aria-label="Message"
               value={msg}
-              onChange={(e) => setMsg(e.target.value)}
-              onPaste={(e) => {
-                const files = [...e.clipboardData.files]
-                if (files.length === 0) return // plain text: let it paste
-                e.preventDefault()
-                addFiles(files)
+              onChange={setMsg}
+              onSubmit={send}
+              onStop={stop}
+              busy={busy}
+              placeholder={empty ? 'Ask about parts, the schematic, or the BOM…' : 'Reply…'}
+              ariaLabel="Message"
+              onPasteFiles={addFiles}
+              suggestionsOpen={suggestions.length > 0}
+              onSuggestionMove={(dir) => {
+                const n = suggestions.length
+                setCmdSel((s) => (s + dir + n) % n)
               }}
-              onKeyDown={(e) => {
-                if (suggestions.length > 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-                  e.preventDefault()
-                  const n = suggestions.length
-                  setCmdSel((s) => (s + (e.key === 'ArrowDown' ? 1 : n - 1)) % n)
-                } else if (suggestions.length > 0 && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) {
-                  e.preventDefault()
-                  setMsg(`/${suggestions[cmdSel] ?? suggestions[0]} `)
-                } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  send()
-                } else if (e.key === 'Escape' && busy) {
-                  e.preventDefault()
-                  stop()
-                }
-              }}
+              onSuggestionPick={() => setMsg(`/${suggestions[cmdSel] ?? suggestions[0]} `)}
             />
             <div className="composer-tools">
               <button
@@ -1216,7 +1186,7 @@ export function ChatPane({
               />
               <button
                 className={busy ? 'composer-send stop' : 'composer-send'}
-                onClick={busy ? stop : send}
+                onClick={busy ? stop : () => send()}
                 disabled={!busy && (!!sendBlock || (!msg.trim() && attachments.length === 0))}
                 title={busy ? 'Stop the reply (Esc)' : sendBlock || 'Send (Enter)'}
                 aria-label={busy ? 'Stop' : 'Send'}
