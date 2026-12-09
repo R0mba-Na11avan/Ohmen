@@ -51,7 +51,6 @@
   --status-critical: #e5484d;
   --status-caution: #e0912f;
   --status-verified: #46c88a;
-  --power-rail: #f2604c; /* diagram supply edges */
   --paper: #ede6d6;
   --paper-ink: #211e17;
   --sans: 'IBM Plex Sans', system-ui, sans-serif;
@@ -726,21 +725,42 @@ button.chip[aria-expanded='true'] {
   animation: start-in 420ms var(--ease-out) backwards;
 }
 
-/* Diagram power rails: when flow is on, a dash marches source -> load along each
-   power edge (paths are drawn source -> target, so a negative offset = forward). */
+/* Board diagram. Focus and rail hover dim everything unlit; the lit wires march.
+   When flow is on, a dash marches source -> load along each power-tree wire
+   (paths run source -> target, so a negative offset is forward). */
+.board-diagram .bd-block,
+.board-diagram .bd-wire,
+.board-diagram line,
+.board-diagram g {
+  transition: opacity 0.18s;
+}
+.board-diagram .bd-dim {
+  opacity: 0.14;
+}
 @keyframes power-flow {
   to {
     stroke-dashoffset: -24;
   }
 }
-/* Power is red — like a schematic's supply net. Kept a warmer shade than
-   --status-critical so it doesn't read as a must-fix marker. */
-path.power-flow {
-  stroke: var(--power-rail) !important;
+@keyframes bd-march {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+.board-diagram .bd-hl path.bd-w {
+  stroke-width: 2.6;
+  stroke-dasharray: 6 6;
+  animation: bd-march 0.8s linear infinite;
 }
 .flow-on path.power-flow {
-  stroke-dasharray: 8 4 !important;
+  stroke-dasharray: 8 4;
   animation: power-flow 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-diagram .bd-hl path.bd-w,
+  .flow-on path.power-flow {
+    animation: none;
+  }
 }
 
 /* Streaming reply: an agent-purple block caret at the end of the text. It sits on
