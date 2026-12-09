@@ -8,6 +8,23 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- Visuals in the chat. The copilot can show a live, interactive page in a
+  reply: a circuit with its current paths lit up, a step-through of a switching
+  cycle, a filter with sliders and a Bode plot. It checks a screenshot of each
+  page before showing it. Pages run sandboxed: they can't reach the app, your
+  files or the network (beyond loading a chart library), and links open in your
+  browser. Circuits are drawn with Ohmen's own schematic symbols, so they look
+  the same every time. Settings › General picks whether visuals sit above or
+  below the answer.
+- The message box shows markdown as you type: `- ` and `1. ` start lists,
+  ```` ``` ```` opens a code block with highlighting, and `**bold**`, `*italic*`,
+  `` `code` ``, headings and quotes render in place. Enter sends (Ctrl+Enter
+  from anywhere); in a list Shift+Enter adds an item, in a code block Enter adds
+  a line. Underscores never turn into italics, so net names like `VCC_3V3_EN_`
+  stay as typed, and Backspace right after a conversion undoes it. Pasted
+  markdown is formatted, code copied from VS Code lands as a code block, and
+  Ctrl+Shift+V pastes plain text.
+
 - Footprints for connectors and modules. A land pattern can now have rows of
   pads, slotted and non-plated holes, turned pads, pads without paste or mask,
   chamfered pads, and a body that is offset or not a rectangle.

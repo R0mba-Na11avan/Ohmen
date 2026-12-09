@@ -15,6 +15,7 @@ from pcb_assistant.agent.agent import (
     system_prompt,
 )
 from pcb_assistant.agent.chat_images import image_path, media_type_of
+from pcb_assistant.agent.chat_visuals import SHOWN as VISUAL_SHOWN
 from pcb_assistant.agent.chats import ChatStore
 from pcb_assistant.bom.store import BomStore
 
@@ -99,6 +100,32 @@ def shrink_old_turns(
     return old + messages[cut:]
 
 
+VISUAL_TOOLS = {"preview_visual", "show_visual"}
+
+
+def _drop_visual_pages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Earlier turns' visual pages, as a note instead of the HTML.
+
+    A page can run to tens of KB; resent with every later message it would cost
+    more than the rest of the chat. The engineer still has it in the thread.
+    """
+    def slim(part: dict[str, Any]) -> dict[str, Any]:
+        if part.get("part_kind") != "tool-call" or part.get("tool_name") not in VISUAL_TOOLS:
+            return part
+        args = part.get("args")
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                return {**part, "args": {}}
+        if not isinstance(args, dict) or "html" not in args:
+            return part
+        html = str(args.get("html", ""))
+        return {**part, "args": {**args, "html": f"[page of {len(html):,} chars, shown earlier]"}}
+
+    return [{**m, "parts": [slim(p) for p in m.get("parts", [])]} for m in messages]
+
+
 def fit_history(messages: list[dict[str, Any]], context_tokens: int) -> list[dict[str, Any]]:
     """The stored history, made to fit the model's window.
 
@@ -110,6 +137,7 @@ def fit_history(messages: list[dict[str, Any]], context_tokens: int) -> list[dic
     starts, so a tool call is never separated from its result.
     """
     budget = context_tokens * 3 // 2
+    messages = _drop_visual_pages(messages)
     if sum(len(json.dumps(m)) for m in messages) <= budget:
         return messages
     messages = shrink_old_turns(messages)
@@ -175,6 +203,8 @@ def follow_up_frames(project, name: str, summary: str) -> list[dict[str, Any]]:
         out.append(diagram_frame(project))
     if name in FOOTPRINT_TOOLS and (m := FOOTPRINT_PROPOSAL.match(summary)):
         out.append({"type": "footprint", "id": m.group(1)})
+    if name == "show_visual" and (m := VISUAL_SHOWN.match(summary.split("\n")[0])):
+        out.append({"type": "visual", "id": m.group(1), "height": int(m.group(2)), "title": m.group(3)})
     return out
 
 
@@ -334,6 +364,8 @@ async def run_agent_stream(
                         yield {"type": "token", "text": ev.delta.content_delta}
                 elif isinstance(ev, FunctionToolCallEvent):
                     args = ev.part.args
+                    if ev.part.tool_name in VISUAL_TOOLS:
+                        args = {}  # the page itself: kept out of the transcript and the frame
                     tools.append(
                         {"kind": "call", "name": ev.part.tool_name,
                          "info": args if isinstance(args, str) else ""}

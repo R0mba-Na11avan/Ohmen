@@ -17,6 +17,7 @@ import { color, radius, type } from '../theme'
 import { ProviderCards, ipcMessage } from './ProviderCards'
 import { EngineCard, FallbackSetting, RouteSetting, useEngines } from './Subscriptions'
 import { UpdateSettings } from './UpdateNotice'
+import { setVisualPlacement, useVisualPlacement } from '../visualPlacement'
 
 export type SettingsTab = 'general' | 'providers' | 'parts' | 'advanced' | 'about'
 
@@ -235,6 +236,7 @@ function GeneralSection() {
       </Group>
       <Group title="Chat">
         <CondenseSetting />
+        <VisualPlacementSetting />
       </Group>
     </div>
   )
@@ -336,6 +338,40 @@ function AutoCheckSetting() {
         KiCad ERC, DRC and the built-in pattern checks. No AI, no cost. For a design review, ask in chat.
       </div>
     </>
+  )
+}
+
+// Where the copilot's interactive visuals sit in a reply.
+function VisualPlacementSetting() {
+  const placement = useVisualPlacement()
+  const options = [
+    { id: 'above', label: 'Above answer' },
+    { id: 'below', label: 'Below answer' },
+  ] as const
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <span style={{ fontWeight: type.weight.semi }}>Visuals</span>
+      <span style={{ fontSize: type.size.sm, color: color.inkMuted }}>diagrams and simulators in a reply</span>
+      <span style={{ flex: 1 }} />
+      <div role="radiogroup" aria-label="Visual placement" style={{ display: 'flex', gap: 4 }}>
+        {options.map((o) => (
+          <button
+            key={o.id}
+            role="radio"
+            aria-checked={placement === o.id}
+            onClick={() => setVisualPlacement(o.id)}
+            style={{
+              borderColor: placement === o.id ? color.copper : color.benchLine,
+              color: placement === o.id ? color.copperBright : color.inkSecondary,
+              background: placement === o.id ? color.copperFaint : color.benchRaised,
+            }}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 

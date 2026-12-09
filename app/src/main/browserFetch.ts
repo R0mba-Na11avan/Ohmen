@@ -6,12 +6,16 @@
 // stack (session.fetch); if that returns a web page instead of a PDF (a bot
 // check), a hidden window loads the page once so its cookies are set, then we
 // fetch again. Localhost only, guarded by a per-launch token.
+//
+// The same server takes POST /visual-preview {html, width}: the chat agent's
+// preview_visual, rendered off-screen (visual/protocol.ts).
 import { BrowserWindow, session } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { previewVisual } from './visual/protocol'
 
 const MAX_BYTES = 40 * 1024 * 1024
 const PAGE_WAIT_MS = 15_000
@@ -63,6 +67,27 @@ async function fetchViaBrowser(url: string): Promise<string> {
   return out
 }
 
+// The chat agent's preview_visual: render a visual off-screen, return a screenshot.
+const MAX_BODY = 4 * 1024 * 1024
+
+async function previewRoute(raw: string, reply: (status: number, body: unknown) => void): Promise<void> {
+  let html = ''
+  let width = 728
+  try {
+    const body = JSON.parse(raw)
+    html = String(body.html ?? '')
+    width = Number(body.width) || width
+  } catch {
+    return reply(400, { error: 'bad json' })
+  }
+  if (!html.trim()) return reply(400, { error: 'empty page' })
+  try {
+    reply(200, await previewVisual(html, width))
+  } catch (e) {
+    reply(502, { error: e instanceof Error ? e.message : String(e) })
+  }
+}
+
 export interface BrowserFetchServer {
   url: string
   token: string
@@ -76,12 +101,17 @@ export function startBrowserFetchServer(): Promise<BrowserFetchServer> {
       res.writeHead(status, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(body))
     }
-    if (req.method !== 'POST' || req.url !== '/fetch') return reply(404, { error: 'not found' })
+    const route = req.url === '/fetch' || req.url === '/visual-preview' ? req.url : null
+    if (req.method !== 'POST' || !route) return reply(404, { error: 'not found' })
     if (req.headers['x-token'] !== token) return reply(403, { error: 'bad token' })
     let raw = ''
     req.setEncoding('utf-8')
-    req.on('data', (c) => (raw += c))
+    req.on('data', (c) => {
+      raw += c
+      if (raw.length > MAX_BODY) req.destroy()
+    })
     req.on('end', async () => {
+      if (route === '/visual-preview') return previewRoute(raw, reply)
       let target = ''
       try {
         target = String(JSON.parse(raw).url ?? '')

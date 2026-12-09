@@ -692,6 +692,16 @@ def create_app(token: str | None = None) -> FastAPI:
             raise HTTPException(404, f"no image {image_id}")
         return FileResponse(path, media_type=media_type_of(image_id))
 
+    @app.get("/chats/visuals/{visual_id}")
+    def chats_visual(visual_id: str) -> FileResponse:
+        """A visual's raw page; the desktop app wraps and serves it to a sandboxed frame."""
+        from pcb_assistant.agent.chat_visuals import visual_path
+
+        path = visual_path(STATE.project, visual_id)
+        if path is None:
+            raise HTTPException(404, f"no visual {visual_id}")
+        return FileResponse(path, media_type="text/plain; charset=utf-8")
+
     @app.get("/chats/{chat_id}", response_model=schemas.ChatSessionDetail)
     def chats_get(chat_id: str) -> dict:
         from pcb_assistant.agent.chats import ChatStore

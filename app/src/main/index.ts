@@ -8,6 +8,7 @@ import { delimiter, join, resolve } from 'node:path'
 import { startBrowserFetchServer, type BrowserFetchServer } from './browserFetch'
 import { createKicadProject, revealProject } from './kicadProject'
 import { initUpdater, setUpdateChecks } from './updater'
+import { handleVisualScheme, registerVisualScheme } from './visual/protocol'
 import {
   PROVIDERS,
   cleanEngineSettings,
@@ -205,6 +206,24 @@ function sidecarPut(path: string, payload: unknown): Promise<unknown> {
   })
 }
 
+// A text body from the sidecar (null on 404 or when it isn't up).
+function sidecarGetText(path: string): Promise<string | null> {
+  return new Promise((res) => {
+    const req = request(
+      { host: '127.0.0.1', port: sidecarPort, path, method: 'GET', headers: { 'X-PCB-Token': TOKEN }, timeout: 10_000 },
+      (r) => {
+        let data = ''
+        r.setEncoding('utf-8')
+        r.on('data', (c) => (data += c))
+        r.on('end', () => res(r.statusCode === 200 ? data : null))
+      },
+    )
+    req.on('error', () => res(null))
+    req.on('timeout', () => req.destroy())
+    req.end()
+  })
+}
+
 // FastAPI's {"detail": "..."} when it's a plain message (it's shown to the user).
 function sidecarError(data: string): string | null {
   try {
@@ -307,6 +326,9 @@ function registerSettingsIpc(): void {
       ...((partial.projectClick === 'folder' || partial.projectClick === 'kicad') && { projectClick: partial.projectClick }),
       ...(typeof partial.autoCheck === 'boolean' && { autoCheck: partial.autoCheck }),
       ...(typeof partial.updateChecks === 'boolean' && { updateChecks: partial.updateChecks }),
+      ...((partial.visualPlacement === 'above' || partial.visualPlacement === 'below') && {
+        visualPlacement: partial.visualPlacement,
+      }),
     })
   })
 }
@@ -328,6 +350,9 @@ async function createWindow(): Promise<void> {
       nodeIntegration: false,
     },
   })
+
+  // Nothing in the app uses WebRTC; a chat visual's frame mustn't use it to reach out either.
+  win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
 
   // The window only ever shows the app. A file dropped outside a drop zone would
   // otherwise navigate it to that file, with no way back short of a restart.
@@ -422,6 +447,9 @@ function killSidecar(): void {
   }
 }
 
+// Chat visuals load from their own scheme (sandboxed, CSP'd); it must exist before 'ready'.
+registerVisualScheme()
+
 app.whenReady().then(async () => {
   ipcMain.handle('get-port', async () => {
     await sidecarHealthy
@@ -450,6 +478,7 @@ app.whenReady().then(async () => {
   })
 
   registerSettingsIpc()
+  handleVisualScheme((id) => sidecarGetText(`/chats/visuals/${id}`))
   initUpdater({
     automatic: getSettings().updateChecks !== false,
     beforeInstall: () => {
