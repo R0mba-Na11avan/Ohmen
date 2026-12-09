@@ -185,7 +185,7 @@ def diagram_frame(project) -> dict[str, Any]:
     from pcb_assistant.reasoning.diagram_cache import load_diagram
 
     d = load_diagram(project)
-    return {"type": "diagram", "mermaid": d.get("mermaid", ""), "note": d.get("note", "")}
+    return {"type": "diagram", "graph": d["graph"], "note": d["note"]}
 
 
 FOOTPRINT_PROPOSAL = re.compile(r"Footprint proposal \[(\w+)\]")

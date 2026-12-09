@@ -136,21 +136,28 @@ def _board_text(design: Design, cmap: cm.CircuitMap, project_dir: str | Path) ->
 
 def load(project_dir: str | Path, design: Design) -> Understanding | None:
     """The cached understanding, if it matches the current netlist."""
+    u, fresh = load_any(project_dir, design)
+    return u if fresh else None
+
+
+def load_any(project_dir: str | Path, design: Design) -> tuple[Understanding | None, bool]:
+    """The cached understanding even if the schematic changed since (the diagram
+    still draws its blocks, flagged stale), and whether it is current."""
     p = Path(project_dir) / _REL
     if not p.exists():
-        return None
+        return None, False
     try:
         u = Understanding.model_validate_json(p.read_text(encoding="utf-8"))
     except (ValueError, UnicodeDecodeError):
-        return None
-    return u if u.version == VERSION and u.netlist_hash == netlist_hash(design) else None
+        return None, False
+    return u, u.version == VERSION and u.netlist_hash == netlist_hash(design)
 
 
-def understand(project_dir: str | Path, design: Design, model_spec: str) -> Understanding:
-    """Cached, else one LLM call. Raises on provider failure."""
+def understand(project_dir: str | Path, design: Design, model_spec: str, *, force: bool = False) -> Understanding:
+    """Cached, else one LLM call (`force`: always redo it). Raises on provider failure."""
     from pcb_assistant.providers import ask
 
-    cached = load(project_dir, design)
+    cached = None if force else load(project_dir, design)
     if cached:
         return cached
     cmap = cm.build_circuit_map(design)

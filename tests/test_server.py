@@ -4,6 +4,7 @@ Uses FastAPI's TestClient — no network, no API spend (only free/deterministic
 routes are exercised). Fixtures are copied into tmp dirs so mutes/findings land there,
 not in the repo.
 """
+import json
 import shutil
 
 import pytest
@@ -210,18 +211,22 @@ def test_chat_wiring_no_api_spend(monkeypatch):
 
 
 def test_diagram_wiring_no_api_spend(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        "pcb_assistant.reasoning.diagram.describe",
-        lambda *a, **k: {"purpose": "a CAN node", "mermaid": "graph TD\n A-->B"},
-    )
+    """As-wired: the blocks cost one (stubbed) call; the graph itself is computed."""
+    reply = {"summary": "a CAN node", "blocks": [{"name": "buck", "kind": "power", "refs": ["U1"]}],
+             "parts": {}, "nets": {}}
+    monkeypatch.setattr("pcb_assistant.providers.ask", lambda *a, **k: json.dumps(reply))
     dst = tmp_path / "ir.json"
     shutil.copy(IR_FLOATING, dst)
     client.post("/sync", json={"path": str(dst)})
 
+    assert client.get("/diagram").json()["needs_blocks"]  # nothing grouped yet
     r = client.post("/diagram", json={"model": "fake"})
     assert r.status_code == 200
     body = r.json()
-    assert body["purpose"] == "a CAN node" and body["mermaid"].startswith("graph TD")
+    assert body["mode"] == "as_wired" and body["purpose"].startswith("a CAN node")
+    assert body["graph"]["blocks"][0]["id"] == "buck"
+    # and from now on it is free and live
+    assert client.get("/diagram").json()["graph"]["blocks"][0]["id"] == "buck"
 
 
 def test_bom_fill_add_update_remove(tmp_path):
@@ -333,33 +338,21 @@ def test_design_summary_follows_the_file_on_disk(tmp_path, design):
 
 
 def test_diagram_from_bom_without_schematic(tmp_path, monkeypatch):
-    """Proposed diagram: no schematic, but a BOM exists (board speced via chat)."""
-    monkeypatch.setattr(
-        "pcb_assistant.reasoning.diagram.describe",
-        lambda *a, **k: {"purpose": "proposed rgb matrix board", "mermaid": "graph TD\n A-->B"},
-    )
+    """Proposed diagram: no schematic, but a BOM exists (board specced via chat)."""
+    sketch = {"purpose": "Proposed: rgb matrix board",
+              "blocks": [{"id": "leds", "name": "LEDs", "kind": "ui", "parts": [{"name": "WS2812B", "kind": "led"}]}],
+              "links": [], "rails": []}
+    monkeypatch.setattr("pcb_assistant.reasoning.diagram.ask", lambda *a, **k: json.dumps(sketch))
     client.post("/sync", json={"path": str(tmp_path)})  # empty project
     client.post("/bom/row", json={"mpn": "WS2812B", "value": "LED"})
 
+    assert client.get("/diagram").json()["graph"] is None  # none yet
     r = client.post("/diagram", json={"model": "fake"})
     assert r.status_code == 200
-    assert r.json()["mermaid"].startswith("graph TD")
-
-
-def test_diagram_persists_last(tmp_path, monkeypatch):
-    """A generated diagram is cached per-project and survives (GET /diagram/last)."""
-    monkeypatch.setattr(
-        "pcb_assistant.reasoning.diagram.describe",
-        lambda *a, **k: {"purpose": "a CAN node", "mermaid": "graph TD\n A-->B"},
-    )
-    dst = tmp_path / "ir.json"
-    shutil.copy(IR_FLOATING, dst)
-    client.post("/sync", json={"path": str(dst)})
-
-    assert client.get("/diagram/last").json()["mermaid"] == ""  # none yet
-    client.post("/diagram", json={"model": "fake"})
-    last = client.get("/diagram/last").json()
-    assert last["mermaid"].startswith("graph TD") and last["purpose"] == "a CAN node"
+    body = r.json()
+    assert body["mode"] == "proposed" and body["graph"]["blocks"][0]["id"] == "leds"
+    # persisted: survives (GET /diagram)
+    assert client.get("/diagram").json()["purpose"] == "Proposed: rgb matrix board"
 
 
 def test_diagram_nothing_to_draw(tmp_path):

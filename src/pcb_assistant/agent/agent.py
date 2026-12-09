@@ -74,10 +74,13 @@ ask before removing planned parts that were never placed (they may still be comi
 digikey_part while choosing, propose_bom_fill for the BOM's rows (it only proposes; \
 tell the engineer to approve rows in the BOM tab). Never claim a price or stock \
 level you didn't get from DigiKey.
-- Keep the block diagram current with update_diagram: draw it once every part \
-is accounted for (the BOM covers the design), and redraw it after a change that \
-alters the architecture (a part swap, a new block, a rail change) — not for \
-cosmetic edits like a price or a note. It costs an LLM call.
+- The block diagram (Diagram tab): once a schematic is loaded it follows the \
+netlist by itself; call update_diagram after the schematic changes so its parts \
+are regrouped into blocks. Before there is a schematic, update_diagram sketches a \
+proposed diagram from the BOM: draw it once every part is accounted for, and redraw \
+it after a change that alters the architecture (a part swap, a new block, a rail \
+change), not for cosmetic edits like a price or a note. Either way it costs an LLM \
+call only when something changed.
 - Footprints are made with create_footprint and nothing else: never write or edit a \
 .kicad_mod file yourself, with any tool (Ohmen refuses it). It checks the numbers, has \
 KiCad read the file back, and shows the engineer a card to approve before anything is \
@@ -600,7 +603,8 @@ def build_toolset(
 
     @toolset.tool_plain
     def update_diagram(change_note: str) -> str:
-        """Draw or redraw the project's block diagram from the schematic/BOM/memory.
+        """Bring the project's block diagram up to date: regroup the schematic's parts
+        into blocks, or (no schematic yet) sketch a proposed diagram from the BOM/memory.
 
         `change_note`: one short line on why — e.g. "first draft, all parts in" or
         "swapped U3 to AP2112K; 3V3 rail now LDO". Shown to the engineer.

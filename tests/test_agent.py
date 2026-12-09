@@ -52,37 +52,6 @@ def test_to_pai_model_local_endpoint():
     assert str(m.client.base_url).startswith("http://localhost:11434/v1")
 
 
-def test_generate_diagram_persists_note_and_feeds_previous(tmp_path, monkeypatch):
-    # The agent's update_diagram path: persists the change note, and hands the
-    # prior diagram back to the model so a redraw keeps its layout.
-    from pcb_assistant.bom.models import BomRow
-    from pcb_assistant.bom.store import BomStore
-    from pcb_assistant.reasoning import diagram as dg
-    from pcb_assistant.reasoning.diagram_cache import load_diagram
-
-    seen = []
-
-    def fake_describe(design, bom_rows=None, memory="", model_spec="", previous=""):
-        seen.append(previous)
-        return {"purpose": "p", "mermaid": f"graph TD\n A-->B{len(seen)}"}
-
-    monkeypatch.setattr(dg, "describe", fake_describe)
-    BomStore.for_project(tmp_path).add(BomRow(id="", mpn="WS2812B", qty=1, source="manual"))
-
-    dg.generate_diagram(tmp_path, None, "fake", note="first draft")
-    dg.generate_diagram(tmp_path, None, "fake", note="swapped LED")
-
-    assert seen == ["", "graph TD\n A-->B1"]
-    assert load_diagram(tmp_path)["note"] == "swapped LED"
-
-
-def test_generate_diagram_refuses_empty_project(tmp_path):
-    from pcb_assistant.reasoning.diagram import NothingToDiagram, generate_diagram
-
-    with pytest.raises(NothingToDiagram):
-        generate_diagram(tmp_path, None, "fake")
-
-
 def test_thinking_settings_request_visible_thinking():
     from pcb_assistant.agent.agent import thinking_settings
 
@@ -202,62 +171,3 @@ def test_stream_forwards_review_progress_while_tool_runs(tmp_path, monkeypatch):
     (row,) = team
     assert row["status"] == "done" and row["findings"] == 2 and row["ms"] == 50
     assert row["steps"] == ["U1: inspecting U1", "⚑ verify: x"] and row["last"] == "verify: x"
-
-
-def test_generate_diagram_skips_unchanged_and_undo_restores(tmp_path, monkeypatch):
-    # Agent path: an unchanged board costs nothing; a price edit isn't a change.
-    # Button path: always redraws, and the replaced diagram can be restored.
-    from pcb_assistant.bom.models import BomRow
-    from pcb_assistant.bom.store import BomStore
-    from pcb_assistant.reasoning import diagram as dg
-    from pcb_assistant.reasoning.diagram_cache import has_previous, load_diagram, revert_diagram
-
-    calls = []
-
-    def fake_describe(design, bom_rows=None, memory="", model_spec="", previous=""):
-        calls.append(1)
-        return {"purpose": "p", "mermaid": f"graph TD\n A-->B{len(calls)}"}
-
-    monkeypatch.setattr(dg, "describe", fake_describe)
-    bom = BomStore.for_project(tmp_path)
-    row = bom.add(BomRow(id="", mpn="WS2812B", qty=1, source="manual"))
-
-    dg.generate_diagram(tmp_path, None, "fake", skip_if_unchanged=True)
-    assert dg.generate_diagram(tmp_path, None, "fake", skip_if_unchanged=True)["unchanged"]
-    bom.update(row.id, unit_price=0.4)
-    assert dg.generate_diagram(tmp_path, None, "fake", skip_if_unchanged=True)["unchanged"]
-    assert len(calls) == 1
-
-    dg.generate_diagram(tmp_path, None, "fake")  # explicit redraw
-    assert len(calls) == 2 and has_previous(tmp_path)
-    assert load_diagram(tmp_path)["mermaid"].endswith("B2")
-    assert revert_diagram(tmp_path) and load_diagram(tmp_path)["mermaid"].endswith("B1")
-
-
-def test_normalize_power_labels_rail_edges():
-    from pcb_assistant.reasoning.diagram import normalize_power
-
-    src = "\n".join([
-        "graph TD",
-        "  U1[U1 buck] --> RAIL_5V[+5V Rail]",   # into a rail, unlabeled
-        "  RAIL_5V --> U2",                        # out of a rail, unlabeled
-        "  RAIL_3V3 -->|+3.3V| U4",               # already labeled: untouched
-        "  RAIL_VBUS --- J2",                      # no node def: label from id
-        "  U4 --> U3",                             # not power: untouched
-    ])
-    out = normalize_power(src).splitlines()
-    assert out[1] == "  U1[U1 buck] -->|+5V| RAIL_5V[+5V Rail]"
-    assert out[2] == "  RAIL_5V -->|+5V| U2"
-    assert out[3] == "  RAIL_3V3 -->|+3.3V| U4"
-    assert out[4] == "  RAIL_VBUS ---|VBUS| J2"
-    assert out[5] == "  U4 --> U3"
-
-
-def test_normalize_power_gives_bare_subgraphs_ids():
-    from pcb_assistant.reasoning.diagram import normalize_power
-
-    out = normalize_power(
-        'graph TD\n  subgraph 24V Decoupling\n  end\n  subgraph PWR_IN["Power input"]\n  end'
-    ).splitlines()
-    assert out[1] == '  subgraph SG_1["24V Decoupling"]'
-    assert out[3] == '  subgraph PWR_IN["Power input"]'  # already safe: untouched

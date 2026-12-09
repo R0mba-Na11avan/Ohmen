@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from pcb_assistant.analysis.board_graph import BoardGraph
 from pcb_assistant.findings.models import Finding
 from pcb_assistant.providers.base import DEFAULT_MODEL
 
@@ -90,13 +91,16 @@ class ChatResponse(BaseModel):
 
 class DiagramRequest(BaseModel):
     model: str = DEFAULT_MODEL
+    force: bool = False  # as-wired: regroup the blocks even if the grouping is current
 
 
 class DiagramResponse(BaseModel):
+    graph: BoardGraph | None = None
     purpose: str = ""
-    mermaid: str = ""
     note: str = ""  # why the agent last redrew it
-    has_previous: bool = False  # a replaced diagram is available to restore
+    mode: str = ""  # "as_wired" | "proposed"
+    needs_blocks: bool = False  # as-wired, but the blocks haven't been worked out yet
+    has_previous: bool = False  # a replaced proposed diagram is available to restore
 
 
 class AddRowRequest(BaseModel):

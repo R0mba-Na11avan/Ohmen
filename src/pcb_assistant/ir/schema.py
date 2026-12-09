@@ -45,6 +45,13 @@ def bom_row_schema() -> dict:
     return BomRow.model_json_schema(mode="serialization")
 
 
+def board_graph_schema() -> dict:
+    """The JSON-Schema for a BoardGraph (the Diagram tab's block diagram)."""
+    from pcb_assistant.analysis.board_graph import BoardGraph
+
+    return BoardGraph.model_json_schema(mode="serialization")
+
+
 def bom_proposal_schema() -> dict:
     """The JSON-Schema for a BomProposal (a DigiKey fill awaiting approval)."""
     from pcb_assistant.bom.fill import BomProposal
