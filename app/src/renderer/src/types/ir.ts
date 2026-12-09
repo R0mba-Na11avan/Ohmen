@@ -25,6 +25,10 @@ export type Pinfunction = string | null;
  * Electrical type from the symbol: input, output, bidirectional, power_in, power_out, passive, no_connect, ...
  */
 export type Pintype = string | null;
+/**
+ * Symbol unit this pin belongs to ('A', 'B', ...) when the part is drawn as several units, e.g. a dual switch; None for single-unit parts.
+ */
+export type Unit = string | null;
 export type Nodes = Node[];
 export type Nets = Net[];
 
@@ -78,6 +82,7 @@ export interface Node {
   pin: Pin;
   pinfunction?: Pinfunction;
   pintype?: Pintype;
+  unit?: Unit;
   [k: string]: unknown;
 }
 export interface Meta {
